@@ -126,6 +126,7 @@ services:
       DOCKER_STEPCA_INIT_DNS_NAMES: "localhost,ca.${LOCAL_DOMAIN:-home.arpa},${LAN_IP}"
       DOCKER_STEPCA_INIT_ADDRESS: ":9000"
       DOCKER_STEPCA_INIT_ACME: "true"
+      DOCKER_STEPCA_INIT_PASSWORD: ${STEP_CA_INIT_PASSWORD:-}
     ports:
       - "${LAN_IP}:${STEP_CA_PORT:-9443}:9000"
     volumes:

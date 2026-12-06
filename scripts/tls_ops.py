@@ -3,9 +3,6 @@ import datetime
 import json
 import re
 import secrets
-import ssl
-import tempfile
-from pathlib import Path
 from urllib.request import Request
 
 import platform_ops
@@ -14,8 +11,13 @@ import platform_ops
 def upload(h, cfg, token, ident, cert, key):
     boundary = secrets.token_hex(24)
     parts = []
-    for field, filename, contents in (("certificate", "cert.pem", cert),
-                                       ("certificate_key", "key.pem", key)):
+    chain = re.findall(r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", cert, re.S)
+    if len(chain) < 2:
+        raise ValueError("Expected a leaf and intermediate certificate.")
+    fields = (("certificate", "cert.pem", chain[0] + "\n"),
+              ("intermediate_certificate", "chain.pem", "\n".join(chain[1:]) + "\n"),
+              ("certificate_key", "key.pem", key))
+    for field, filename, contents in fields:
         parts.append(f"--{boundary}\r\nContent-Disposition: form-data; name=\"{field}\"; filename=\"{filename}\"\r\nContent-Type: application/x-pem-file\r\n\r\n".encode()
                      + contents.encode() + b"\r\n")
     body = b"".join(parts) + f"--{boundary}--\r\n".encode()
@@ -45,14 +47,21 @@ def issue(h, name, replace=False):
     current = int(host.get("certificate_id") or 0)
     if current and (not certs or current != certs[0]["id"]) and not replace:
         raise ValueError("Existing non-managed certificate; use --replace explicitly.")
+    password = cfg["services"]["step-ca"]["environment"].get("DOCKER_STEPCA_INIT_PASSWORD")
+    if not password:
+        raise ValueError("Set STEP_CA_INIT_PASSWORD to the original CA admin provisioner password in .env.")
     tmp = "/tmp/homelab-" + secrets.token_hex(12)
     h.dc("exec", "-T", "step-ca", "mkdir", "-m", "700", tmp)
     try:
+        h.dc("exec", "-T", "step-ca", "sh", "-c",
+             'umask 077; cat > "$1"', "sh", tmp + "/password", input=password + "\n")
         h.dc("exec", "-T", "step-ca", "step", "ca", "certificate", domain,
              tmp + "/cert.pem", tmp + "/key.pem", "--ca-url", "https://localhost:9000",
              "--root", "/home/step/certs/root_ca.crt", "--provisioner", "admin",
-             "--provisioner-password-file", "/home/step/secrets/password", "--bundle")
+             "--provisioner-password-file", tmp + "/password")
         cert = h.dc("exec", "-T", "step-ca", "cat", tmp + "/cert.pem", capture=True)
+        if cert.count("-----BEGIN CERTIFICATE-----") == 1:
+            cert += "\n" + h.dc("exec", "-T", "step-ca", "cat", "/home/step/certs/intermediate_ca.crt", capture=True)
         key = h.dc("exec", "-T", "step-ca", "cat", tmp + "/key.pem", capture=True)
         if not cert.startswith("-----BEGIN CERTIFICATE-----") or "PRIVATE KEY-----" not in key:
             raise ValueError("CA did not produce a valid PEM pair.")

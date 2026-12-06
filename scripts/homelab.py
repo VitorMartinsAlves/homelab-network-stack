@@ -3,9 +3,7 @@
 import argparse
 import contextlib
 import datetime
-import fcntl
-import getpass
-import tempfile
+import secrets
 import hashlib
 import json
 import os
@@ -96,6 +94,11 @@ def install(args):
 
 
 def enable(profiles):
+    if "pki" in profiles and not platform_ops.env_value(setup.ENV, "STEP_CA_INIT_PASSWORD"):
+        if PROJECT + "_step_data" not in existing_volumes():
+            platform_ops.set_env(setup.ENV, {"STEP_CA_INIT_PASSWORD": secrets.token_hex(24)})
+        else:
+            print("Existing CA preserved. Set its original admin provisioner password for TLS automation.")
     if "panel" in profiles:
         platform_ops.ensure_panel_password(setup.ENV)
         platform_ops.state_dir(ROOT)

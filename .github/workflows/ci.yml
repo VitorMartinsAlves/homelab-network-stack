@@ -71,7 +71,8 @@ jobs:
           ./homelab snapshot
           test "$(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8088/api/status)" = 401
           password="$(sed -n 's/^PANEL_PASSWORD=//p' .env)"
-          curl --noproxy '*' -fsS -u "admin:$password" http://127.0.0.1:8088/api/status | python3 -c 'import json,sys; assert json.load(sys.stdin)["domains"]'
+          echo "::add-mask::$password"
+          curl --noproxy '*' --retry 10 --retry-connrefused --retry-delay 2 -fsS -u "admin:$password" http://127.0.0.1:8088/api/status | python3 -c 'import json,sys; assert json.load(sys.stdin)["domains"]'
           ./homelab export "$RUNNER_TEMP/services.json"
           ./homelab import "$RUNNER_TEMP/services.json"
           ./homelab lock-images
