@@ -17,6 +17,8 @@ The platform automation changes were merged in [PR #3](https://github.com/VitorM
 
 Evidence: [integration](https://github.com/VitorMartinsAlves/homelab-network-stack/actions/runs/47606274279), [security](https://github.com/VitorMartinsAlves/homelab-network-stack/actions/runs/47606274320), [CodeQL](https://github.com/VitorMartinsAlves/homelab-network-stack/actions/runs/47606274296). These cover the reviewed head, not every subsequent main commit or optional feature. Always recheck current CI.
 
+The backup verification changes were merged in [PR #4](https://github.com/VitorMartinsAlves/homelab-network-stack/pull/4), with [passing integration](https://github.com/VitorMartinsAlves/homelab-network-stack/actions/runs/47606669703), [security](https://github.com/VitorMartinsAlves/homelab-network-stack/actions/runs/47606669677) and [CodeQL](https://github.com/VitorMartinsAlves/homelab-network-stack/actions/runs/47606669608). The tests reject incomplete/tampered manifests and verify preservation of the CA root and HTTPS route during restoration.
+
 ## P0 — reliable installation, security and recovery
 
 - [ ] Reproducible image versions/digests for both architectures: eliminate rolling default tags, verify manifests and add automated dependency-update proposals. Do not invent versions or digests.

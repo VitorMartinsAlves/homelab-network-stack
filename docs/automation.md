@@ -31,12 +31,12 @@ Install Restic on the host. Set RESTIC_REPOSITORY and RESTIC_PASSWORD_FILE in .e
 ```sh
 ./homelab restic init
 ./homelab restic backup --remove-local
-./homelab restic check
+./homelab restic check --read-data
 ./homelab restic snapshots
 ./homelab restic restore latest /path/to/empty/recovery
 ```
 
-The command first creates a consistent local backup (brief outage), then uploads it into the encrypted Restic repository. --remove-local deletes the staging copy only after backup and repository check succeed. A failed run can leave a sensitive plaintext staging copy. Restic deduplication applies to the archived files, not necessarily optimally to changing compressed archives. Restore to a new directory, find its manifest, run `./homelab backup-verify /path/to/backup`, then use the existing trusted-restore command on a clean host. The verifier requires the environment and all three core volume archives, rejects symlinks and mismatched SHA-256 checksums, and does not touch Docker. Checksums establish consistency, not authenticity; only restore trusted archives.
+The command first creates a consistent local backup (brief outage), then uploads it into the encrypted Restic repository. --remove-local deletes the staging copy only after backup and repository check succeed. A failed run can leave a sensitive plaintext staging copy. Restic deduplication applies to the archived files, not necessarily optimally to changing compressed archives. The full-data check reads and verifies repository contents and may be expensive for large repositories. Restore into a new or empty mode-0700 directory. The latest snapshot selection is restricted to the homelab tag; for a specific snapshot ID, verify its identity yourself. Find its manifest, run `./homelab backup-verify /path/to/backup`, then use the existing trusted-restore command on a clean host. The verifier requires the environment and all three core volume archives, rejects symlinks and mismatched SHA-256 checksums, and does not touch Docker. Checksums establish consistency, not authenticity; only restore trusted archives.
 
 Schedule using the provided systemd units: copy both files to /etc/systemd/system, edit WorkingDirectory and ExecStart for your checkout, then enable the timer. The default runs daily at 03:30 local time; review downtime and privileges before enabling. The CLI serializes operations with a non-blocking lock in the checkout. Direct Docker commands and other checkouts bypass this lock.
 

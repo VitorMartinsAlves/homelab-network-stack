@@ -76,10 +76,20 @@ jobs:
           ./homelab export "$RUNNER_TEMP/services.json"
           ./homelab import "$RUNNER_TEMP/services.json"
           ./homelab lock-images
-      - name: Verify backup and recovery
+      - name: Verify encrypted backup and recovery
         run: |
-          ./homelab backup
-          backup="$(find backups -mindepth 1 -maxdepth 1 -type d | sort | tail -1)"
+          command -v restic || (sudo apt-get update && sudo apt-get install -y restic)
+          export RESTIC_REPOSITORY="$RUNNER_TEMP/restic-repository"
+          export RESTIC_PASSWORD_FILE="$RUNNER_TEMP/restic-password"
+          (umask 077; openssl rand -hex 32 > "$RESTIC_PASSWORD_FILE")
+          ./homelab restic init
+          ./homelab restic backup --remove-local
+          test -z "$(find backups -mindepth 1 -maxdepth 1 -type d -print -quit)"
+          ./homelab restic check --read-data
+          ./homelab restic restore latest "$RUNNER_TEMP/restored-backup"
+          manifest="$(find "$RUNNER_TEMP/restored-backup" -name manifest.json -type f -print -quit)"
+          test -n "$manifest"
+          backup="$(dirname "$manifest")"
           ./homelab backup-verify "$backup"
           docker compose --profile '*' down -v --remove-orphans
           rm .env

@@ -25,3 +25,38 @@ class OperationsTests(unittest.TestCase):
             self.assertEqual(first, p.read_text())
             with self.assertRaises(ValueError):
                 platform_ops.set_env(p, {"BAD": "a\nb"})
+
+
+class ResticRecoveryTests(unittest.TestCase):
+    def test_latest_filters_homelab_tag(self):
+        from argparse import Namespace
+        from unittest.mock import MagicMock, patch
+        h = MagicMock()
+        with tempfile.TemporaryDirectory() as root:
+            h.ROOT = Path(root)
+            target = h.ROOT / "recovery"
+            with patch.object(platform_ops, "restic_env", return_value={}), patch.object(platform_ops.subprocess, "run") as run:
+                platform_ops.restic(h, Namespace(action="restore", snapshot="latest", target=str(target)))
+                run.assert_called_once_with(["restic", "restore", "latest", "--tag", "homelab", "--target", str(target)], env={}, check=True, cwd=h.ROOT)
+
+    def test_refuses_nonprivate_restore_directory(self):
+        from argparse import Namespace
+        from unittest.mock import MagicMock, patch
+        h = MagicMock()
+        with tempfile.TemporaryDirectory() as root:
+            h.ROOT = Path(root)
+            target = h.ROOT / "public"
+            target.mkdir()
+            target.chmod(0o755)
+            with patch.object(platform_ops, "restic_env", return_value={}), patch.object(platform_ops.subprocess, "run") as run:
+                with self.assertRaisesRegex(ValueError, "private"):
+                    platform_ops.restic(h, Namespace(action="restore", snapshot="latest", target=str(target)))
+                run.assert_not_called()
+
+    def test_full_data_check(self):
+        from argparse import Namespace
+        from unittest.mock import MagicMock, patch
+        h = MagicMock()
+        with patch.object(platform_ops, "restic_env", return_value={}), patch.object(platform_ops.subprocess, "run") as run:
+            platform_ops.restic(h, Namespace(action="check", read_data=True))
+            run.assert_called_once_with(["restic", "check", "--read-data"], env={}, check=True, cwd=h.ROOT)

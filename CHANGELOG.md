@@ -4,6 +4,8 @@ This project follows Semantic Versioning for tagged releases. Changes are record
 
 ## Unreleased
 
+- Encrypted Restic recovery integration test on AMD64 and ARM64, full repository data checks, private restore directories and tag-filtered latest snapshot selection.
+
 - Public release roadmap with evidence-based acceptance criteria.
 - Read-only backup verification, complete core-volume checks and recovery CI covering the original CA and restored HTTPS route.
 
