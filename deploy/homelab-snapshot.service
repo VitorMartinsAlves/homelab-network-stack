@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh the read-only homelab control panel snapshot
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/homelab-network-stack
+ExecStart=%h/homelab-network-stack/homelab snapshot
+UMask=0077
+TimeoutStartSec=90
+NoNewPrivileges=true

@@ -1,6 +1,20 @@
 # Platform automation
 
-The optional control panel runs at http://127.0.0.1:8088 on the server. For remote management, use an SSH tunnel: `ssh -L 8088:127.0.0.1:8088 user@server`. The panel requires the PANEL_USER and PANEL_PASSWORD from .env. It is read-only, consumes a sanitized JSON snapshot, and has no Docker socket or privileged API. Refresh data with `./homelab snapshot`. The frontend supports English, Portuguese and Spanish for main section labels.
+The optional control panel runs at http://127.0.0.1:8088 on the server. For remote management, use an SSH tunnel: `ssh -L 8088:127.0.0.1:8088 user@server`. The panel requires the PANEL_USER and PANEL_PASSWORD from .env. It is read-only, consumes a sanitized JSON snapshot, and has no Docker socket or privileged API. Refresh data with `./homelab snapshot`. The frontend supports English, Portuguese and Spanish for status and navigation labels. It displays configured services, container state, healthcheck status, and warnings when proxy data is unavailable or the snapshot is older than three minutes. The browser refreshes every 30 seconds; that does not run Docker commands.
+
+### Automatic snapshot refresh
+
+The optional systemd **user** timer calls the existing host CLI every minute. It requires the same trusted account that owns the checkout and already has Docker access. Do not grant Docker access to the panel container or install a root timer in a user-writable checkout. The sample assumes the repository lives at `~/homelab-network-stack`; adjust both paths in the service file if needed.
+
+```sh
+mkdir -p ~/.config/systemd/user
+cp deploy/homelab-snapshot.{service,timer} ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now homelab-snapshot.timer
+systemctl --user list-timers homelab-snapshot.timer
+```
+
+If the host CLI is locked during an update or backup, the refresh fails safely and the next timer cycle retries. User timers normally run while the user manager is active; persistent operation after logout may require an administrator to enable linger for that account. Snapshot data contains local infrastructure metadata, not credentials; restrict local access to the checkout if this metadata is sensitive. The panel is still read-only.
 
 ## Optional tools
 

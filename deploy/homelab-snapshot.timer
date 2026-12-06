@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh homelab panel status once per minute
+
+[Timer]
+OnStartupSec=15s
+OnUnitInactiveSec=60s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

@@ -19,6 +19,8 @@ Evidence: [integration](https://github.com/VitorMartinsAlves/homelab-network-sta
 
 The backup verification changes were merged in [PR #4](https://github.com/VitorMartinsAlves/homelab-network-stack/pull/4), with [passing integration](https://github.com/VitorMartinsAlves/homelab-network-stack/actions/runs/47606669703), [security](https://github.com/VitorMartinsAlves/homelab-network-stack/actions/runs/47606669677) and [CodeQL](https://github.com/VitorMartinsAlves/homelab-network-stack/actions/runs/47606669608). The tests reject incomplete/tampered manifests and verify preservation of the CA root and HTTPS route during restoration.
 
+The encrypted recovery tests from [PR #5](https://github.com/VitorMartinsAlves/homelab-network-stack/pull/5) are merged, with [passing main integration](https://github.com/VitorMartinsAlves/homelab-network-stack/actions/runs/47607493181), [security](https://github.com/VitorMartinsAlves/homelab-network-stack/actions/runs/47607493243), and [CodeQL](https://github.com/VitorMartinsAlves/homelab-network-stack/actions/runs/47607493249). Remaining backup acceptance work includes interruption, insufficient disk space, and all optional module data.
+
 ## P0 — reliable installation, security and recovery
 
 - [ ] Reproducible image versions/digests for both architectures: eliminate rolling default tags, verify manifests and add automated dependency-update proposals. Do not invent versions or digests.

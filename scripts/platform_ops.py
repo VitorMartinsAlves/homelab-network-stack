@@ -12,6 +12,7 @@ import secrets
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 
 
@@ -75,26 +76,64 @@ def ensure_panel_password(path):
         set_env(path, {"PANEL_PASSWORD": secrets.token_hex(24)})
 
 
+def compose_health(output):
+    """Read Compose JSON or JSON-lines without exporting arbitrary container metadata."""
+    if not output.strip():
+        return {}
+    try:
+        rows = json.loads(output)
+    except json.JSONDecodeError:
+        rows = [json.loads(line) for line in output.splitlines() if line.strip()]
+    if isinstance(rows, dict):
+        rows = [rows]
+    if not isinstance(rows, list):
+        raise ValueError("Unexpected Compose status format.")
+    result = {}
+    states = {"running", "exited", "created", "restarting", "paused", "dead", "removing"}
+    health_states = {"healthy", "unhealthy", "starting"}
+    for row in rows:
+        state = row.get("State", "").lower()
+        health = row.get("Health", "").lower()
+        state = state if state in states else "unknown"
+        health = health if health in health_states else "not-configured"
+        service = row["Service"]
+        # Be conservative if multiple replicas are reported.
+        if service in result and result[service] != (state, health):
+            result[service] = ("mixed", "unknown")
+        else:
+            result[service] = (state, health)
+    return result
+
+
 def snapshot(h):
     cfg, ip, zone = h.config()
-    active = h.running()
+    statuses = compose_health(h.dc("--profile", "*", "ps", "--all", "--format", "json", capture=True))
     items = []
     for name, service in cfg["services"].items():
-        if name not in active:
-            continue
+        state, health = statuses.get(name, ("not-created", "not-configured"))
         ports = [{"host": p["host_ip"], "port": p["published"], "protocol": p["protocol"]}
                  for p in service.get("ports", [])]
-        items.append({"name": name, "ports": ports})
-    token = h.npm_token(cfg)
+        items.append({"name": name, "state": state, "health": health, "ports": ports})
     domains = []
-    for entry in h.npm(cfg, "nginx/proxy-hosts", token=token):
-        domains.append({"names": entry["domain_names"], "scheme": entry["forward_scheme"],
-                        "host": entry["forward_host"], "port": entry["forward_port"],
-                        "tls": bool(entry.get("ssl_forced"))})
-    data = {"ip": ip, "zone": zone, "services": items, "domains": domains,
+    domains_available = False
+    if statuses.get("proxy", ("", ""))[0] == "running":
+        try:
+            token = h.npm_token(cfg)
+            for entry in h.npm(cfg, "nginx/proxy-hosts", token=token):
+                domains.append({"names": entry["domain_names"], "scheme": entry["forward_scheme"],
+                                "host": entry["forward_host"], "port": entry["forward_port"],
+                                "tls": bool(entry.get("ssl_forced"))})
+            domains_available = True
+        except (OSError, ValueError, RuntimeError, KeyError, TypeError):
+            # Do not export API errors, credentials, headers or tokens.
+            domains = []
+    data = {"schema": 2, "ip": ip, "zone": zone, "services": items,
+            "domains": domains, "domains_available": domains_available,
             "updated": datetime.datetime.now(datetime.timezone.utc).isoformat()}
     atomic_write(state_dir(h.ROOT) / "status.json", json.dumps(data, indent=2), 0o644)
     print("Panel snapshot refreshed.")
+    if not domains_available:
+        print("Warning: proxy route information unavailable.", file=sys.stderr)
 
 
 def discover(h, apply=False):

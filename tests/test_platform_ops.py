@@ -60,3 +60,42 @@ class ResticRecoveryTests(unittest.TestCase):
         with patch.object(platform_ops, "restic_env", return_value={}), patch.object(platform_ops.subprocess, "run") as run:
             platform_ops.restic(h, Namespace(action="check", read_data=True))
             run.assert_called_once_with(["restic", "check", "--read-data"], env={}, check=True, cwd=h.ROOT)
+
+
+class SnapshotTests(unittest.TestCase):
+    def test_compose_json_formats(self):
+        import json
+        rows = [{"Service": "dns", "State": "running", "Health": "healthy",
+                 "Command": "sensitive command"},
+                {"Service": "proxy", "State": "exited", "Health": ""}]
+        expected = {"dns": ("running", "healthy"), "proxy": ("exited", "not-configured")}
+        self.assertEqual(platform_ops.compose_health(json.dumps(rows)), expected)
+        self.assertEqual(platform_ops.compose_health("\n".join(map(json.dumps, rows))), expected)
+        self.assertEqual(platform_ops.compose_health(""), {})
+
+    def test_mixed_replicas_and_unknown_state(self):
+        import json
+        rows = [{"Service": "dns", "State": "running", "Health": "healthy"},
+                {"Service": "dns", "State": "exited", "Health": ""},
+                {"Service": "proxy", "State": "secret", "Health": "secret"}]
+        self.assertEqual(platform_ops.compose_health(json.dumps(rows)),
+                         {"dns": ("mixed", "unknown"), "proxy": ("unknown", "not-configured")})
+
+    def test_snapshot_when_proxy_unavailable(self):
+        import json
+        from unittest.mock import MagicMock
+        h = MagicMock()
+        h.config.return_value = ({"services": {"dns": {}, "proxy": {}, "panel": {}}},
+                                 "10.0.0.1", "home.arpa")
+        h.dc.return_value = json.dumps([{"Service": "dns", "State": "running", "Health": "healthy"},
+                                        {"Service": "proxy", "State": "running", "Health": "unhealthy"}])
+        h.npm_token.side_effect = OSError("sensitive credential")
+        with tempfile.TemporaryDirectory() as root:
+            h.ROOT = Path(root)
+            platform_ops.snapshot(h)
+            output = (h.ROOT / "state/status.json").read_text()
+            data = json.loads(output)
+            self.assertFalse(data["domains_available"])
+            self.assertEqual(data["domains"], [])
+            self.assertEqual(data["services"][2]["state"], "not-created")
+            self.assertNotIn("sensitive credential", output)

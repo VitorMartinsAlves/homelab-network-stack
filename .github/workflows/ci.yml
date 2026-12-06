@@ -72,7 +72,9 @@ jobs:
           test "$(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8088/api/status)" = 401
           password="$(sed -n 's/^PANEL_PASSWORD=//p' .env)"
           echo "::add-mask::$password"
-          curl --noproxy '*' --retry 10 --retry-connrefused --retry-delay 2 -fsS -u "admin:$password" http://127.0.0.1:8088/api/status | python3 -c 'import json,sys; assert json.load(sys.stdin)["domains"]'
+          curl --noproxy '*' --retry 10 --retry-connrefused --retry-delay 2 -fsS -u "admin:$password" http://127.0.0.1:8088/api/status | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["domains"] and d["domains_available"]; assert any(s["name"]=="dns" and s["state"]=="running" and s["health"]=="healthy" for s in d["services"]); assert any(s["name"]=="dozzle" and s["state"]=="not-created" for s in d["services"])'
+          test "$(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' -u "admin:invalid-password" http://127.0.0.1:8088/api/status)" = 401
+          test "$(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' -u "admin:$password" http://127.0.0.1:8088/unknown)" = 404
           ./homelab export "$RUNNER_TEMP/services.json"
           ./homelab import "$RUNNER_TEMP/services.json"
           ./homelab lock-images
