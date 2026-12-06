@@ -9,8 +9,12 @@ permissions:
 
 jobs:
   validate:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - name: Test provisioning
@@ -56,6 +60,11 @@ jobs:
           ./homelab ca-root > "$RUNNER_TEMP/homelab-root.crt"
           grep -q 'BEGIN CERTIFICATE' "$RUNNER_TEMP/homelab-root.crt"
           curl --noproxy '*' --cacert "$RUNNER_TEMP/homelab-root.crt" --resolve ca.home.arpa:9443:10.254.254.254 -fsS --max-time 10 https://ca.home.arpa:9443/health
+      - name: Verify private TLS automation
+        run: |
+          ./homelab tls homepage
+          curl --noproxy '*' --cacert "$RUNNER_TEMP/homelab-root.crt" --resolve homepage.home.arpa:443:10.254.254.254 -fsS --max-time 10 https://homepage.home.arpa/ >/dev/null
+          ./homelab tls-renew
       - name: Verify authenticated local panel
         run: |
           ./homelab enable panel

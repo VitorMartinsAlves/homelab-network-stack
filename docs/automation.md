@@ -42,8 +42,33 @@ Schedule using the provided systemd units: copy both files to /etc/systemd/syste
 
 ## Updates and rollback
 
-`./homelab lock-images` records repository digests for running upstream images in state/images.lock.json. Use the override with `docker compose -f compose.yaml -f state/images.lock.json --profile ... up -d` after reviewing the manifest. Keep a matching backup; reverting images does not undo database migrations. Rollback is an explicit operator procedure, not automatic. Renovate configuration is supplied; enable the Renovate app for automated PRs. New optional image defaults are rolling until a digest is recorded.
+`./homelab lock-images` records repository digests for running upstream images in state/images.lock.json. Use the override with `docker compose -f compose.yaml -f state/images.lock.json --profile ... up -d` after reviewing the manifest. Keep a matching backup; reverting images does not undo database migrations. The explicit CLI rollback command is `./homelab rollback state/images.lock.json --confirm`; it backs up current data before applying the selected immutable images. It does not reverse database migrations. Renovate configuration is supplied; enable the Renovate app for automated PRs. New optional image defaults are rolling until a digest is recorded.
 
 ## Remaining boundaries
 
-Local certificate issuance/renewal, Kuma monitor provisioning and DNS cluster pairing still use upstream tools or UI; no unsupported private API is assumed. The panel does not modify DNS, proxy, certificates or containers. ARM64 deployment and automatic rollback are not certified by the current CI.
+DNS cluster pairing still uses the native upstream UI. The panel does not modify DNS, proxy, certificates or containers. The CI matrix targets AMD64 and ARM64; consult its actual results for supported deployments.
+
+## Private TLS and renewal
+
+```sh
+./homelab enable pki
+./homelab add jellyfin --port 8096
+./homelab tls jellyfin
+./homelab tls-renew
+```
+
+The TLS command uses the default local Step CA JWK provisioner and imports a managed custom certificate into NPM. It requires the stack's original CA provisioning credentials and one domain per proxy host. It refuses to replace an existing unmanaged certificate unless --replace is supplied. Install the public CA root on clients and use the provided hourly systemd timer to check certificates approaching expiration. The timer is opt-in; deploy the service and timer units as with backups. Do not expose the NPM management API to untrusted networks; private keys traverse the local HTTP admin endpoint. Custom CA installations may need manual certificate management.
+
+## Automatic Kuma monitor creation
+
+Install the pinned optional dependency in a dedicated virtual environment (Python 3.10+ recommended), then use that interpreter to run the CLI:
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+pip install -r requirements-automation.txt
+./homelab monitor-sync
+./homelab monitor-sync --apply
+```
+
+The CLI previews and creates missing monitors for enabled local proxy hosts, using their backend URLs. It does not modify existing conflicting monitors or disable certificate verification. The third-party Kuma 2.x API wrapper is version-sensitive; initialize the Kuma admin account first and provide credentials at the prompts. Configure notifications in Kuma itself.

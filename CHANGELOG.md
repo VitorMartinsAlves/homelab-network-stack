@@ -8,6 +8,7 @@ This project follows Semantic Versioning for tagged releases. Changes are record
 - Opt-in Docker discovery, route import/export, interactive install and Beszel credential pairing.
 - Restic integration and example systemd backup schedule.
 - Image digest lock export, Renovate configuration, security scanning and recovery CI.
+- Private TLS issuance and renewal checks, optional Kuma monitor synchronization, explicit digest rollback, AMD64/ARM64 CI matrix.
 - Serialized CLI operations and partial UI localization (EN/PT/ES).
 
 ## Previous development

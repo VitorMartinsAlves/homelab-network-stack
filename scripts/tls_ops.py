@@ -1,0 +1,91 @@
+"""Issue private certificates via the local Step CA, upload to NPM, renew explicitly."""
+import datetime
+import json
+import re
+import secrets
+import ssl
+import tempfile
+from pathlib import Path
+from urllib.request import Request
+
+import platform_ops
+
+
+def upload(h, cfg, token, ident, cert, key):
+    boundary = secrets.token_hex(24)
+    parts = []
+    for field, filename, contents in (("certificate", "cert.pem", cert),
+                                       ("certificate_key", "key.pem", key)):
+        parts.append(f"--{boundary}\r\nContent-Disposition: form-data; name=\"{field}\"; filename=\"{filename}\"\r\nContent-Type: application/x-pem-file\r\n\r\n".encode()
+                     + contents.encode() + b"\r\n")
+    body = b"".join(parts) + f"--{boundary}--\r\n".encode()
+    req = Request(h.endpoint(cfg, "proxy", 81) + f"/api/nginx/certificates/{ident}/upload",
+                  data=body, headers={"Authorization": "Bearer " + token,
+                                      "Content-Type": "multipart/form-data; boundary=" + boundary})
+    with h.setup.OPENER.open(req, timeout=30) as res:
+        return json.load(res)
+
+
+def issue(h, name, replace=False):
+    cfg, _, zone = h.config()
+    domain = h.hostname(name, zone)
+    if "step-ca" not in h.running():
+        raise ValueError("Enable pki first.")
+    token = h.npm_token(cfg)
+    matches = [e for e in h.npm(cfg, "nginx/proxy-hosts", token=token)
+               if domain in e["domain_names"]]
+    if len(matches) != 1 or matches[0]["domain_names"] != [domain]:
+        raise ValueError("Create a single-domain proxy host first.")
+    host = matches[0]
+    cert_name = "homelab:" + domain
+    certs = [e for e in h.npm(cfg, "nginx/certificates", token=token)
+             if e.get("nice_name") == cert_name and e.get("provider") == "other"]
+    if len(certs) > 1:
+        raise ValueError("Duplicate managed certificates; review in NPM.")
+    current = int(host.get("certificate_id") or 0)
+    if current and (not certs or current != certs[0]["id"]) and not replace:
+        raise ValueError("Existing non-managed certificate; use --replace explicitly.")
+    tmp = "/tmp/homelab-" + secrets.token_hex(12)
+    h.dc("exec", "-T", "step-ca", "mkdir", "-m", "700", tmp)
+    try:
+        h.dc("exec", "-T", "step-ca", "step", "ca", "certificate", domain,
+             tmp + "/cert.pem", tmp + "/key.pem", "--ca-url", "https://localhost:9000",
+             "--root", "/home/step/certs/root_ca.crt", "--provisioner", "admin",
+             "--provisioner-password-file", "/home/step/secrets/password", "--bundle")
+        cert = h.dc("exec", "-T", "step-ca", "cat", tmp + "/cert.pem", capture=True)
+        key = h.dc("exec", "-T", "step-ca", "cat", tmp + "/key.pem", capture=True)
+        if not cert.startswith("-----BEGIN CERTIFICATE-----") or "PRIVATE KEY-----" not in key:
+            raise ValueError("CA did not produce a valid PEM pair.")
+        if certs:
+            ident = certs[0]["id"]
+        else:
+            ident = h.npm(cfg, "nginx/certificates", "POST", token,
+                          {"provider": "other", "nice_name": cert_name,
+                           "domain_names": [domain]})["id"]
+        upload(h, cfg, token, ident, cert, key)
+        h.npm(cfg, f"nginx/proxy-hosts/{host['id']}", "PUT", token,
+              {"certificate_id": ident, "ssl_forced": True})
+        print("Private TLS configured:", domain)
+    finally:
+        h.dc("exec", "-T", "step-ca", "rm", "-rf", tmp)
+
+
+def renew_all(h):
+    cfg, _, zone = h.config()
+    token = h.npm_token(cfg)
+    for cert in h.npm(cfg, "nginx/certificates", token=token):
+        name = cert.get("nice_name", "")
+        if cert.get("provider") != "other" or not name.startswith("homelab:"):
+            continue
+        domain = h.hostname(name.removeprefix("homelab:"), zone)
+        expires = cert.get("expires_on")
+        if expires:
+            try:
+                end = datetime.datetime.fromisoformat(expires.replace("Z", "+00:00"))
+                if end.tzinfo is None:
+                    end = end.replace(tzinfo=datetime.timezone.utc)
+                if end - datetime.datetime.now(datetime.timezone.utc) > datetime.timedelta(hours=8):
+                    continue
+            except ValueError:
+                pass
+        issue(h, domain)

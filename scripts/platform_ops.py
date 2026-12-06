@@ -233,6 +233,15 @@ def register(sub):
     p.add_argument("--apply", action="store_true")
     sub.add_parser("lock-images")
     sub.add_parser("pair-beszel")
+    p = sub.add_parser("monitor-sync")
+    p.add_argument("--apply", action="store_true")
+    p = sub.add_parser("tls")
+    p.add_argument("name")
+    p.add_argument("--replace", action="store_true")
+    sub.add_parser("tls-renew")
+    p = sub.add_parser("rollback")
+    p.add_argument("manifest")
+    p.add_argument("--confirm", action="store_true", required=True)
     p = sub.add_parser("restic")
     actions = p.add_subparsers(dest="action", required=True)
     for action in ("init", "check", "snapshots"):
@@ -260,3 +269,73 @@ def dispatch(h, args):
         pair(h)
     elif cmd == "restic":
         restic(h, args)
+    elif cmd == "monitor-sync":
+        monitor_sync(h, args.apply)
+    elif cmd == "tls":
+        import tls_ops
+        tls_ops.issue(h, args.name, args.replace)
+    elif cmd == "tls-renew":
+        import tls_ops
+        tls_ops.renew_all(h)
+    elif cmd == "rollback":
+        rollback(h, args.manifest)
+
+
+def monitor_sync(h, apply):
+    cfg, ip, zone = h.config()
+    token = h.npm_token(cfg)
+    items = {}
+    for entry in h.npm(cfg, "nginx/proxy-hosts", token=token):
+        if not entry.get("enabled", True):
+            continue
+        for name in entry["domain_names"]:
+            if "*" not in name and name.endswith("." + zone):
+                # Monitor backend availability without requiring LAN DNS or CA trust inside Kuma.
+                items["homelab:" + name] = (
+                    entry["forward_scheme"] + "://" + entry["forward_host"]
+                    + ":" + str(entry["forward_port"])
+                )
+    for name, url in items.items():
+        print(name, url)
+    if not apply:
+        return
+    if "kuma" not in h.running():
+        raise ValueError("Enable monitoring first.")
+    try:
+        from uptime_kuma_api import UptimeKumaApi, MonitorType
+    except ImportError as exc:
+        raise ValueError("Install optional dependencies: python -m pip install -r requirements-automation.txt in a virtualenv.") from exc
+    username = os.environ.get("KUMA_USERNAME") or input("Kuma username: ").strip()
+    password = os.environ.get("KUMA_PASSWORD") or getpass.getpass("Kuma password: ")
+    with UptimeKumaApi(h.endpoint(cfg, "kuma", 3001)) as api:
+        api.login(username, password)
+        existing = {m["name"]: m for m in api.get_monitors()}
+        for name, url in items.items():
+            if name in existing:
+                if existing[name].get("url") != url:
+                    raise ValueError("Existing monitor conflicts: " + name)
+                continue
+            api.add_monitor(type=MonitorType.HTTP, name=name, url=url, interval=60,
+                            ignoreTls=False)
+
+
+def rollback(h, manifest):
+    data = json.loads(Path(manifest).read_text())
+    if set(data) != {"services"} or not isinstance(data["services"], dict):
+        raise ValueError("Invalid image manifest.")
+    allowed = set(h.MODULES.values()) | {"dns", "proxy"}
+    active = h.running()
+    if not data["services"] or not set(data["services"]) <= allowed - {"panel"}:
+        raise ValueError("Unexpected services in image manifest.")
+    for service, entry in data["services"].items():
+        if set(entry) != {"image"} or not re.fullmatch(r"[A-Za-z0-9._:/-]+@sha256:[a-f0-9]{64}", entry["image"]):
+            raise ValueError("Only immutable image digests are allowed.")
+        if service not in active:
+            raise ValueError("Enable target service before rolling back: " + service)
+    print("Backing up current data. Image rollback cannot reverse database migrations.")
+    h.backup()
+    path = state_dir(h.ROOT) / "rollback.compose.json"
+    atomic_write(path, json.dumps(data))
+    h.dc(*h.profile_args(h.enabled_profiles()), "-f", str(h.ROOT / "compose.yaml"),
+         "-f", str(path), "up", "-d", "--wait", "--wait-timeout", "240",
+         *sorted(data["services"]))

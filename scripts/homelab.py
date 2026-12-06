@@ -430,7 +430,7 @@ def main():
         ca_root()
     else:
         platform_ops.dispatch(sys.modules[__name__], args)
-    if cmd in {"add", "disable", "sync", "dns-block", "dns-forward", "update"} and "panel" in running():
+    if cmd in {"add", "disable", "sync", "dns-block", "dns-forward", "update", "tls", "tls-renew", "rollback"} and "panel" in running():
         platform_ops.snapshot(sys.modules[__name__])
 
 
