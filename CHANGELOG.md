@@ -4,6 +4,8 @@ This project follows Semantic Versioning for tagged releases. Changes are record
 
 ## Unreleased
 
+- Local control panel now shows container health and disabled services, warns about stale or unavailable data, refreshes automatically in the browser, and includes an opt-in host-side systemd user timer.
+
 - Encrypted Restic recovery integration test on AMD64 and ARM64, full repository data checks, private restore directories and tag-filtered latest snapshot selection.
 
 - Public release roadmap with evidence-based acceptance criteria.
