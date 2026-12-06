@@ -17,6 +17,7 @@
   <a href="#how-it-works">Architecture</a> ·
   <a href="#create-local-domains">Local domains</a> ·
   <a href="#troubleshooting">Troubleshooting</a> ·
+  <a href="ROADMAP.md">Roadmap</a> ·
   <a href="CONTRIBUTING.md">Contribute</a>
 </p>
 

@@ -4,6 +4,9 @@ This project follows Semantic Versioning for tagged releases. Changes are record
 
 ## Unreleased
 
+- Public release roadmap with evidence-based acceptance criteria.
+- Read-only backup verification, complete core-volume checks and recovery CI covering the original CA and restored HTTPS route.
+
 - Read-only authenticated control center, optional LibreSpeed, SmokePing and Dozzle.
 - Opt-in Docker discovery, route import/export, interactive install and Beszel credential pairing.
 - Restic integration and example systemd backup schedule.
