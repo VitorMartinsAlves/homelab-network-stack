@@ -3,9 +3,11 @@ import datetime
 import json
 import re
 import secrets
+import socket
+import ssl
+import time
 from urllib.request import Request
 
-import platform_ops
 
 
 def upload(h, cfg, token, ident, cert, key):
@@ -28,8 +30,29 @@ def upload(h, cfg, token, ident, cert, key):
         return json.load(res)
 
 
+def verify_served_certificate(ip, domain, root, leaf, timeout=45):
+    """Wait for Nginx reload and verify SNI, trust chain and the exact new leaf."""
+    ctx = ssl.create_default_context(cadata=root)
+    match = re.search(r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", leaf, re.S)
+    if not match:
+        raise ValueError("Expected a PEM leaf certificate.")
+    expected = ssl.PEM_cert_to_DER_cert(match.group(0))
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            with socket.create_connection((ip, 443), timeout=3) as connection:
+                with ctx.wrap_socket(connection, server_hostname=domain) as tls:
+                    if tls.getpeercert(binary_form=True) == expected:
+                        return
+                    raise RuntimeError("Proxy still serves a different certificate.")
+        except (OSError, RuntimeError) as exc:
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f"Proxy did not serve the new verified certificate for {domain}: {exc}") from exc
+            time.sleep(1)
+
+
 def issue(h, name, replace=False):
-    cfg, _, zone = h.config()
+    cfg, ip, zone = h.config()
     domain = h.hostname(name, zone)
     if "step-ca" not in h.running():
         raise ValueError("Enable pki first.")
@@ -74,7 +97,9 @@ def issue(h, name, replace=False):
         upload(h, cfg, token, ident, cert, key)
         h.npm(cfg, f"nginx/proxy-hosts/{host['id']}", "PUT", token,
               {"certificate_id": ident, "ssl_forced": True})
-        print("Private TLS configured:", domain)
+        root = h.dc("exec", "-T", "step-ca", "cat", "/home/step/certs/root_ca.crt", capture=True)
+        verify_served_certificate(ip, domain, root, cert)
+        print("Private TLS configured and verified:", domain)
     finally:
         h.dc("exec", "-T", "step-ca", "rm", "-rf", tmp)
 
