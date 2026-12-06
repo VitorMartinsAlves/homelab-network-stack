@@ -1,0 +1,47 @@
+name: homelab-network-stack
+
+services:
+  dns:
+    image: ${TECHNITIUM_IMAGE:-technitium/dns-server:15.6.1}
+    restart: unless-stopped
+    environment:
+      DNS_SERVER_DOMAIN: dns.${LOCAL_DOMAIN:-home.arpa}
+      DNS_SERVER_ADMIN_PASSWORD: ${DNS_PASSWORD:?Configure DNS_PASSWORD in .env}
+      DNS_SERVER_RECURSION: AllowOnlyForPrivateNetworks
+      TZ: ${TZ:-America/Sao_Paulo}
+    ports:
+      - "${LAN_IP:?Configure LAN_IP in .env}:53:53/udp"
+      - "${LAN_IP}:53:53/tcp"
+      - "${LAN_IP}:${DNS_UI_PORT:-15380}:5380/tcp"
+    volumes:
+      - dns_config:/etc/dns
+    networks:
+      - network
+
+  proxy:
+    image: ${NPM_IMAGE:-jc21/nginx-proxy-manager:2.17.1}
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-America/Sao_Paulo}
+      INITIAL_ADMIN_EMAIL: ${NPM_EMAIL:?Configure NPM_EMAIL in .env}
+      INITIAL_ADMIN_PASSWORD: ${NPM_PASSWORD:?Configure NPM_PASSWORD in .env}
+      DB_SQLITE_FILE: /data/database.sqlite
+      DISABLE_IPV6: "true"
+    ports:
+      - "${LAN_IP}:80:80/tcp"
+      - "${LAN_IP}:443:443/tcp"
+      - "${LAN_IP}:${NPM_UI_PORT:-81}:81/tcp"
+    volumes:
+      - proxy_data:/data
+      - proxy_certs:/etc/letsencrypt
+    networks:
+      - network
+
+networks:
+  network:
+    driver: bridge
+
+volumes:
+  dns_config:
+  proxy_data:
+  proxy_certs:

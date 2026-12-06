@@ -1,0 +1,24 @@
+name: Validate stack
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test provisioning
+        run: python3 -m unittest discover -s tests -v
+      - name: Validate Docker Compose
+        env:
+          DNS_PASSWORD: ci-only-placeholder-password
+          NPM_PASSWORD: ci-only-placeholder-password
+        run: |
+          cp .env.example .env
+          docker compose config --quiet
