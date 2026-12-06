@@ -4,7 +4,7 @@ DNS local e proxy reverso para redes domésticas, com Technitium DNS Server e Ng
 
 ## Instalação
 
-Requisitos: Linux, Docker Engine com Compose v2, Python 3.9+ e IPv4 fixo/reservado no DHCP. O exemplo usa o IP 192.168.15.30 e o domínio home.arpa (RFC 8375).
+Requisitos: Linux, Docker Engine local com Compose v2.24+, Python 3.9+ e IPv4 fixo/reservado no DHCP. O exemplo usa o IP 192.168.15.30 e o domínio home.arpa (RFC 8375).
 
 Antes de instalar, confira as portas (53 TCP/UDP, 80, 443, 81 e 15380). Se já utiliza outro DNS ou proxy, faça backup de seus dados e pare somente os serviços conflitantes. Não remova volumes antigos.
 
@@ -16,7 +16,7 @@ cd homelab-network-stack
 python3 scripts/setup.py --ip 192.168.15.30 --email admin@example.com
 ```
 
-O script gera um .env com permissões 0600 e senhas aleatórias, sobe os dois containers e cria a zona primária e os registros DNS. Um .env existente é preservado; edite-o antes de repetir a instalação. Se alterar a senha no painel, atualize também o .env para as futuras execuções do script. As variáveis de senha dos containers são apenas de inicialização, não redefinem contas existentes.
+O script gera um .env com permissões 0600 e senhas aleatórias, sobe os dois containers e cria a zona primária e os registros DNS. Um .env existente é preservado; edite-o antes de repetir a instalação. Use chmod 600 .env caso tenha criado o arquivo manualmente. Argumentos diferentes dos valores efetivos serão rejeitados. O script valida o IP local, portas, domínio e senhas antes de iniciar containers, aguarda os healthchecks e mantém volumes existentes. Se alterar a senha no painel, atualize também o .env para as futuras execuções do script. As variáveis de senha dos containers são apenas de inicialização, não redefinem contas existentes.
 
 | Serviço | Acesso inicial |
 | --- | --- |
@@ -70,7 +70,7 @@ docker compose config --quiet
 python3 -m unittest discover -s tests
 ```
 
-O script não sobrescreve registros A/CNAME existentes conflitantes. Para adicionar uma exceção ao wildcard, crie um registro A específico na zona. Se a porta 53 estiver ocupada, identifique o processo com ss; não desative o resolvedor do sistema sem planejar sua substituição. Um conflito na 80/443 indica outro proxy/webserver ativo.
+O script não sobrescreve registros DNS conflitantes nos nomes gerenciados (A, AAAA, CNAME, DNAME, NS, APP e ANAME). Para adicionar uma exceção ao wildcard, crie um registro A específico na zona. Se a porta 53 estiver ocupada, identifique o processo com ss; não desative o resolvedor do sistema sem planejar sua substituição. Um conflito na 80/443 indica outro proxy/webserver ativo.
 
 Para atualizar, faça backup e revise as tags no .env e as notas de release, depois execute docker compose pull e docker compose up -d. Os volumes persistem ao executar docker compose down. Nunca use down -v sem intenção explícita de apagar os dados.
 
@@ -80,7 +80,7 @@ Pare a stack com docker compose stop para obter cópia consistente. Faça backup
 
 ### Segurança e HTTPS
 
-Não encaminhe portas do roteador para esta stack, especialmente DNS e painéis administrativos. Limite o acesso à LAN confiável via firewall (considere as regras Docker/DOCKER-USER e teste de outro segmento). A recursão é limitada a redes privadas, mas isso não substitui o firewall. O bind usa somente o IPv4 informado.
+Não encaminhe portas do roteador para esta stack, especialmente DNS e painéis administrativos. Limite o acesso à LAN confiável via firewall (considere as regras Docker/DOCKER-USER e teste de outro segmento). A recursão é limitada a redes privadas, mas isso não substitui o firewall. O bind usa somente o IPv4 informado. Isso não é uma ACL: redes roteadas podem alcançá-lo. As credenciais estão no .env e no ambiente dos containers, acessíveis a administradores Docker. O provisionamento usa HTTP local, sem proxies de ambiente ou redirecionamentos. Configure HTTPS privado e restrinja os painéis antes de usá-los em redes não confiáveis.
 
 Para HTTPS em home.arpa, use certificado de uma CA privada confiável nos clientes e importe no NPM. Let's Encrypt não emite certificados para home.arpa. Não desabilite a verificação TLS. DHCP, bloqueio por listas e CA local são configurações opcionais, não ativadas automaticamente.
 
@@ -90,3 +90,7 @@ Para HTTPS em home.arpa, use certificado de uma CA privada confiável nos client
 - https://github.com/TechnitiumSoftware/DnsServer/blob/master/APIDOCS.md
 - https://nginxproxymanager.com/setup/
 - https://www.rfc-editor.org/rfc/rfc8375
+
+## CI
+
+O workflow valida a configuração, roda testes unitários e instala a stack descartável em um runner Linux. Verifica autenticação no DNS, resolução UDP/TCP e reaplicação idempotente. O teste não altera o DHCP nem usa a rede doméstica. O runner destrói apenas os volumes descartáveis criados pelo CI.

@@ -10,15 +10,31 @@ permissions:
 jobs:
   validate:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - name: Test provisioning
         run: python3 -m unittest discover -s tests -v
-      - name: Validate Docker Compose
-        env:
-          DNS_PASSWORD: ci-only-placeholder-password
-          NPM_PASSWORD: ci-only-placeholder-password
+      - name: Prepare disposable LAN address
         run: |
-          cp .env.example .env
+          sudo ip addr add 10.254.254.254/32 dev lo
+          command -v dig || (sudo apt-get update && sudo apt-get install -y dnsutils)
+      - name: Provision real containers
+        run: python3 scripts/setup.py --ip 10.254.254.254
+      - name: Verify DNS and proxy
+        run: |
+          set -eu
           docker compose config --quiet
+          test "$(dig @10.254.254.254 test.home.arpa A +short +time=3 +tries=2)" = "10.254.254.254"
+          test "$(dig @10.254.254.254 test.home.arpa A +tcp +short +time=3 +tries=2)" = "10.254.254.254"
+          curl --noproxy '*' -fsS --max-time 10 http://10.254.254.254:81/ >/dev/null
+          python3 scripts/setup.py --dns-only
+          test "$(dig @10.254.254.254 test.home.arpa A +short +time=3 +tries=2)" = "10.254.254.254"
+      - name: Container status
+        if: always()
+        run: |
+          if test -f .env; then docker compose ps -a; fi
+      - name: Remove disposable containers and volumes
+        if: always()
+        run: |
+          if test -f .env; then docker compose down -v --remove-orphans; fi
