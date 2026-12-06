@@ -152,6 +152,27 @@ Other popular self-hosted services:
 
 Verify actual backend ports with `docker ps`. For HTTPS-only backends, use the correct scheme and certificate configuration. For containers sharing a Docker network with the proxy, their service names can be used instead of a published host port. Never use `localhost` to reach an application outside the proxy container.
 
+## Optional modules
+
+Keep the core stack lightweight or enable additional services as needed.
+
+| Profile | Component | Purpose |
+| --- | --- | --- |
+| dashboard | Homepage | Central service dashboard and backend checks |
+| monitoring | Uptime Kuma | Availability monitoring and notifications |
+| metrics | Beszel | Host and infrastructure metrics |
+| metrics-agent | Beszel agent | Pair with the hub for host metrics |
+| pki | Step CA | Private certificate authority and ACME |
+
+```bash
+./homelab install --ip 192.168.1.50 --all
+./homelab add jellyfin --port 8096
+./homelab doctor
+./homelab backup
+```
+
+Already installed? Run `./homelab enable dashboard monitoring metrics pki`. Pair the Beszel agent, configure Kuma monitors and finish certificate installation separately. The CLI creates proxy hosts, synchronizes Homepage, configures DNS filtering and encrypted upstream forwarding, and manages backups. See the [complete module guide](docs/modules.md) for details, recovery and network safety.
+
 ## Configuration
 
 | Variable | Purpose |
@@ -202,7 +223,7 @@ This is intended for trusted private networks, not a public DNS resolver. Do not
 
 The dashboards and provisioning API use HTTP by default. Restrict access and configure a trusted private CA if encrypted local access is required. Public certificate authorities such as Let's Encrypt cannot issue certificates for `home.arpa`.
 
-DHCP migration, DNS high availability, automatic Proxy Host creation, ad-blocking lists and private CA provisioning are not included as automated features. The stack is IPv4-oriented; configure IPv6 DNS distribution separately where needed.
+DHCP migration, DNS high availability, client-side DoH/DoT, Kuma alerts, agent pairing and private certificate import/renewal require manual configuration. Ad-blocking and encrypted upstream forwarding are explicit CLI operations. Proxy host creation is available via the CLI. The stack is IPv4-oriented; configure IPv6 DNS distribution separately where needed.
 
 See [SECURITY.md](SECURITY.md) for responsible disclosure.
 

@@ -10,7 +10,7 @@ permissions:
 jobs:
   validate:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - name: Test provisioning
@@ -21,6 +21,10 @@ jobs:
           command -v dig || (sudo apt-get update && sudo apt-get install -y dnsutils)
       - name: Provision real containers
         run: python3 scripts/setup.py --ip 10.254.254.254
+      - name: Validate all module configurations
+        run: |
+          docker compose --profile '*' config --quiet
+          ./homelab --help
       - name: Verify DNS and proxy
         run: |
           set -eu
@@ -30,6 +34,11 @@ jobs:
           curl --noproxy '*' -fsS --max-time 10 http://10.254.254.254:81/ >/dev/null
           python3 scripts/setup.py --dns-only
           test "$(dig @10.254.254.254 test.home.arpa A +short +time=3 +tries=2)" = "10.254.254.254"
+      - name: Start optional dashboard and monitoring
+        run: |
+          ./homelab enable dashboard monitoring
+          curl --noproxy '*' --retry 20 --retry-connrefused --retry-all-errors --retry-delay 3 -fsS --max-time 10 http://10.254.254.254:3000/ >/dev/null
+          curl --noproxy '*' --retry 20 --retry-connrefused --retry-all-errors --retry-delay 3 -fsS --max-time 10 http://10.254.254.254:3001/ >/dev/null
       - name: Container status
         if: always()
         run: |
@@ -37,4 +46,4 @@ jobs:
       - name: Remove disposable containers and volumes
         if: always()
         run: |
-          if test -f .env; then docker compose down -v --remove-orphans; fi
+          if test -f .env; then docker compose --profile '*' down -v --remove-orphans; fi
