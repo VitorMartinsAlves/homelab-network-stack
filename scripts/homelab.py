@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from urllib.request import Request
 from urllib.parse import urlsplit
 
@@ -33,6 +34,19 @@ VOLUMES = ("dns_config", "proxy_data", "proxy_certs", "homepage_config",
 def run(*args, capture=False, input=None):
     return subprocess.run(args, cwd=ROOT, check=True, text=True,
                           input=input, capture_output=capture).stdout
+
+
+def pull_helper(attempts=4):
+    """Retry transient registry failures, but propagate the final error."""
+    for attempt in range(attempts):
+        try:
+            run("docker", "pull", HELPER)
+            return
+        except subprocess.CalledProcessError:
+            if attempt + 1 == attempts:
+                raise
+            print("Helper image pull failed; retrying.", file=sys.stderr)
+            time.sleep(2 ** (attempt + 1))
 
 
 def dc(*args, capture=False, input=None):
@@ -297,7 +311,7 @@ def backup():
     shutil.copyfile(setup.ENV, path / ".env")
     os.chmod(path / ".env", 0o600)
     existing = existing_volumes()
-    run("docker", "pull", HELPER)
+    pull_helper()
     try:
         if active:
             dc("--profile", "*", "stop", *sorted(active))
@@ -330,7 +344,7 @@ def restore(path):
             raise ValueError("Backup checksum mismatch: " + name)
     if setup.ENV.exists() or setup.ENV.is_symlink() or existing_volumes():
         raise ValueError("Restore requires a fresh checkout with no .env or project volumes.")
-    run("docker", "pull", HELPER)
+    pull_helper()
     for name in sorted(set(manifest) - {".env"}):
         volume = name.removesuffix(".tar.gz")
         full = PROJECT + "_" + volume

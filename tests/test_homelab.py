@@ -38,3 +38,23 @@ class CliTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             homelab.add(Namespace(name="app", host=None, port=8080, scheme="http"))
         npm.assert_called_once()
+
+
+class HelperImageTests(unittest.TestCase):
+    @patch.object(homelab.time, "sleep")
+    @patch.object(homelab, "run")
+    def test_pull_retries(self, run, sleep):
+        import subprocess
+        run.side_effect = [subprocess.CalledProcessError(1, "docker"), ""]
+        homelab.pull_helper()
+        self.assertEqual(run.call_count, 2)
+        sleep.assert_called_once_with(2)
+
+    @patch.object(homelab.time, "sleep")
+    @patch.object(homelab, "run")
+    def test_pull_final_failure(self, run, sleep):
+        import subprocess
+        run.side_effect = subprocess.CalledProcessError(1, "docker")
+        with self.assertRaises(subprocess.CalledProcessError):
+            homelab.pull_helper(attempts=3)
+        self.assertEqual(run.call_count, 3)
