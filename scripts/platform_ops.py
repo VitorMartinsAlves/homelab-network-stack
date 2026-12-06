@@ -148,15 +148,20 @@ def restic(h, args):
         if args.remove_local:
             shutil.rmtree(path)
     elif args.action == "check":
-        run("check")
+        run("check", *(["--read-data"] if args.read_data else []))
     elif args.action == "snapshots":
         run("snapshots", "--tag", "homelab")
     elif args.action == "restore":
         target = Path(args.target).expanduser().resolve()
-        if target.exists() and any(target.iterdir()):
-            raise ValueError("Restore target must be empty.")
+        if target.exists() and (not target.is_dir() or any(target.iterdir())):
+            raise ValueError("Restore target must be an empty directory.")
         target.mkdir(mode=0o700, parents=True, exist_ok=True)
-        run("restore", args.snapshot, "--target", str(target))
+        if stat.S_IMODE(target.stat().st_mode) & 0o077:
+            raise ValueError("Restore directory must be private (chmod 700).")
+        if args.snapshot == "latest":
+            run("restore", "latest", "--tag", "homelab", "--target", str(target))
+        else:
+            run("restore", args.snapshot, "--target", str(target))
 
 
 def image_lock(h):
@@ -244,8 +249,10 @@ def register(sub):
     p.add_argument("--confirm", action="store_true", required=True)
     p = sub.add_parser("restic")
     actions = p.add_subparsers(dest="action", required=True)
-    for action in ("init", "check", "snapshots"):
+    for action in ("init", "snapshots"):
         actions.add_parser(action)
+    check = actions.add_parser("check")
+    check.add_argument("--read-data", action="store_true", help="Read and verify all repository data.")
     b = actions.add_parser("backup")
     b.add_argument("--remove-local", action="store_true")
     b = actions.add_parser("restore")
