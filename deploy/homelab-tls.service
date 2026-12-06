@@ -1,0 +1,9 @@
+[Unit]
+Description=Renew homelab private TLS certificates
+After=docker.service
+Requires=docker.service
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/homelab-network-stack
+ExecStart=/opt/homelab-network-stack/homelab tls-renew
+UMask=0077

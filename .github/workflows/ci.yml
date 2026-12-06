@@ -9,8 +9,12 @@ permissions:
 
 jobs:
   validate:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - name: Test provisioning
@@ -56,6 +60,32 @@ jobs:
           ./homelab ca-root > "$RUNNER_TEMP/homelab-root.crt"
           grep -q 'BEGIN CERTIFICATE' "$RUNNER_TEMP/homelab-root.crt"
           curl --noproxy '*' --cacert "$RUNNER_TEMP/homelab-root.crt" --resolve ca.home.arpa:9443:10.254.254.254 -fsS --max-time 10 https://ca.home.arpa:9443/health
+      - name: Verify private TLS automation
+        run: |
+          ./homelab tls homepage
+          curl --noproxy '*' --cacert "$RUNNER_TEMP/homelab-root.crt" --resolve homepage.home.arpa:443:10.254.254.254 -fsS --max-time 10 https://homepage.home.arpa/ >/dev/null
+          ./homelab tls-renew
+      - name: Verify authenticated local panel
+        run: |
+          ./homelab enable panel
+          ./homelab snapshot
+          test "$(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8088/api/status)" = 401
+          password="$(sed -n 's/^PANEL_PASSWORD=//p' .env)"
+          echo "::add-mask::$password"
+          curl --noproxy '*' --retry 10 --retry-connrefused --retry-delay 2 -fsS -u "admin:$password" http://127.0.0.1:8088/api/status | python3 -c 'import json,sys; assert json.load(sys.stdin)["domains"]'
+          ./homelab export "$RUNNER_TEMP/services.json"
+          ./homelab import "$RUNNER_TEMP/services.json"
+          ./homelab lock-images
+      - name: Verify backup and recovery
+        run: |
+          ./homelab backup
+          backup="$(find backups -mindepth 1 -maxdepth 1 -type d | sort | tail -1)"
+          test -f "$backup/manifest.json"
+          docker compose --profile '*' down -v --remove-orphans
+          rm .env
+          ./homelab restore "$backup" --trusted-backup
+          ./homelab install
+          test "$(dig @10.254.254.254 test.home.arpa A +short)" = "10.254.254.254"
       - name: Validate secondary DNS deployment
         env:
           NODE_IP: 10.254.254.253
@@ -67,7 +97,7 @@ jobs:
         if: always()
         run: |
           if test -f .env; then docker compose ps -a; fi
-      - name: Step CA health diagnostics
+      - name: Step CA and proxy health diagnostics
         if: failure()
         run: |
           if test -f .env; then
@@ -75,6 +105,7 @@ jobs:
             if test -n "$id"; then
               docker inspect --format '{{json .State.Health}}' "$id"
             fi
+            docker compose exec -T proxy nginx -t || true
           fi
       - name: Remove disposable containers and volumes
         if: always()

@@ -1,0 +1,10 @@
+[Unit]
+Description=Encrypted homelab backup
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/homelab-network-stack
+ExecStart=/opt/homelab-network-stack/homelab restic backup --remove-local
+UMask=0077
