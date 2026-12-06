@@ -305,13 +305,16 @@ def existing_volumes():
 def backup():
     config()
     active = running()
+    existing = existing_volumes()
+    required = {PROJECT + "_" + name for name in ("dns_config", "proxy_data", "proxy_certs")}
+    if not required <= existing:
+        raise ValueError("Core volumes are missing; refusing to create an incomplete backup.")
+    pull_helper()
     path = ROOT / "backups" / datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     path.mkdir(mode=0o700, parents=True)
     os.chmod(path, 0o700)
     shutil.copyfile(setup.ENV, path / ".env")
     os.chmod(path / ".env", 0o600)
-    existing = existing_volumes()
-    pull_helper()
     try:
         if active:
             dc("--profile", "*", "stop", *sorted(active))
@@ -323,7 +326,7 @@ def backup():
                 "-v", full + ":/source:ro", "-v", str(path) + ":/backup",
                 HELPER, "tar", "-czf", "/backup/" + volume + ".tar.gz", "-C", "/source", ".")
         manifest = {p.name: checksum(p) for p in path.iterdir() if p.is_file()}
-        (path / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+        platform_ops.atomic_write(path / "manifest.json", json.dumps(manifest, indent=2) + "\n")
     finally:
         if active:
             dc("--profile", "*", "start", *sorted(active))
@@ -331,17 +334,29 @@ def backup():
     return path
 
 
+def verify_backup(path):
+    """Verify the complete manifest without mutating Docker or local configuration."""
+    path = Path(path).resolve()
+    index = path / "manifest.json"
+    if index.is_symlink() or not index.is_file():
+        raise ValueError("Backup is incomplete: missing regular manifest.json.")
+    manifest = json.loads(index.read_text())
+    allowed = {v + ".tar.gz" for v in VOLUMES} | {".env"}
+    required = {".env", "dns_config.tar.gz", "proxy_data.tar.gz", "proxy_certs.tar.gz"}
+    if not isinstance(manifest, dict) or not required <= set(manifest) or not set(manifest) <= allowed:
+        raise ValueError("Invalid or incomplete backup manifest.")
+    for name, expected in manifest.items():
+        item = path / name
+        if (not isinstance(expected, str) or not re.fullmatch(r"[a-f0-9]{64}", expected)
+                or item.is_symlink() or not item.is_file() or checksum(item) != expected):
+            raise ValueError("Backup checksum mismatch: " + name)
+    return manifest
+
+
 def restore(path):
     # Recovery is intentionally non-destructive; never overwrite a populated volume.
     path = Path(path).resolve()
-    manifest = json.loads((path / "manifest.json").read_text())
-    allowed = {v + ".tar.gz" for v in VOLUMES} | {".env"}
-    if not isinstance(manifest, dict) or ".env" not in manifest or not set(manifest) <= allowed:
-        raise ValueError("Invalid backup manifest.")
-    for name, expected in manifest.items():
-        item = path / name
-        if item.is_symlink() or not item.is_file() or checksum(item) != expected:
-            raise ValueError("Backup checksum mismatch: " + name)
+    manifest = verify_backup(path)
     if setup.ENV.exists() or setup.ENV.is_symlink() or existing_volumes():
         raise ValueError("Restore requires a fresh checkout with no .env or project volumes.")
     pull_helper()
@@ -397,6 +412,8 @@ def main():
     group = p.add_mutually_exclusive_group(required=True)
     group.add_argument("--recursive", action="store_true")
     group.add_argument("--url", action="append")
+    p = sub.add_parser("backup-verify")
+    p.add_argument("path")
     p = sub.add_parser("restore")
     p.add_argument("path")
     p.add_argument("--trusted-backup", action="store_true", required=True)
@@ -427,6 +444,9 @@ def main():
         dns_block(args)
     elif cmd == "dns-forward":
         dns_forward(args)
+    elif cmd == "backup-verify":
+        manifest = verify_backup(args.path)
+        print(f"Verified {len(manifest)} backup artifacts.")
     elif cmd == "restore":
         restore(args.path)
     elif cmd == "status":

@@ -80,12 +80,16 @@ jobs:
         run: |
           ./homelab backup
           backup="$(find backups -mindepth 1 -maxdepth 1 -type d | sort | tail -1)"
-          test -f "$backup/manifest.json"
+          ./homelab backup-verify "$backup"
           docker compose --profile '*' down -v --remove-orphans
           rm .env
           ./homelab restore "$backup" --trusted-backup
           ./homelab install
           test "$(dig @10.254.254.254 test.home.arpa A +short)" = "10.254.254.254"
+          ./homelab enable dashboard pki
+          ./homelab ca-root > "$RUNNER_TEMP/restored-root.crt"
+          cmp "$RUNNER_TEMP/homelab-root.crt" "$RUNNER_TEMP/restored-root.crt"
+          curl --noproxy '*' --retry 10 --retry-all-errors --retry-delay 2 --cacert "$RUNNER_TEMP/restored-root.crt" --resolve homepage.home.arpa:443:10.254.254.254 -fsS --max-time 10 https://homepage.home.arpa/ >/dev/null
       - name: Validate secondary DNS deployment
         env:
           NODE_IP: 10.254.254.253
