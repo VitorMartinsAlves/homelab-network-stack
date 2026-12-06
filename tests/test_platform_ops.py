@@ -99,3 +99,46 @@ class SnapshotTests(unittest.TestCase):
             self.assertEqual(data["domains"], [])
             self.assertEqual(data["services"][2]["state"], "not-created")
             self.assertNotIn("sensitive credential", output)
+
+
+class BatchPreflightTests(unittest.TestCase):
+    def test_conflicting_batch_has_no_writes(self):
+        from argparse import Namespace
+        from unittest.mock import MagicMock
+        h = MagicMock()
+        entries = [Namespace(name="a.home.arpa", host="10.0.0.1", port=p, scheme="http")
+                   for p in (80, 81)]
+        with self.assertRaisesRegex(ValueError, "Conflicting batch"):
+            platform_ops.apply_routes(h, {}, entries, True)
+        h.add.assert_not_called()
+        h.npm.assert_not_called()
+
+    def test_existing_conflict_prevents_earlier_write(self):
+        from argparse import Namespace
+        from unittest.mock import MagicMock
+        h = MagicMock()
+        entries = [Namespace(name=n, host="10.0.0.1", port=80, scheme="http")
+                   for n in ("a.home.arpa", "b.home.arpa")]
+        h.npm.return_value = [{"domain_names": ["b.home.arpa"], "forward_host": "10.0.0.2",
+                               "forward_port": 80, "forward_scheme": "http"}]
+        with self.assertRaisesRegex(ValueError, "Existing proxy"):
+            platform_ops.apply_routes(h, {}, entries, True)
+        h.add.assert_not_called()
+
+    def test_duplicate_identical_routes_are_deduplicated(self):
+        from argparse import Namespace
+        from unittest.mock import MagicMock
+        h = MagicMock()
+        h.npm.return_value = []
+        entry = Namespace(name="a.home.arpa", host="10.0.0.1", port=80, scheme="http")
+        platform_ops.apply_routes(h, {}, [entry, entry], True)
+        h.add.assert_called_once_with(entry)
+
+    def test_monitor_conflict_and_duplicate(self):
+        items = {"a": "http://a", "b": "http://b"}
+        for existing in ([{"name": "b", "url": "http://other"}],
+                         [{"name": "b", "url": "http://b"}] * 2):
+            with self.assertRaisesRegex(ValueError, "Existing monitor"):
+                platform_ops.pending_monitors(items, existing)
+        self.assertEqual(platform_ops.pending_monitors(items, [{"name": "b", "url": "http://b"}]),
+                         [("a", "http://a")])

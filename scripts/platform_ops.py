@@ -139,6 +139,7 @@ def snapshot(h):
 def discover(h, apply=False):
     cfg, ip, zone = h.config()
     ids = h.run("docker", "ps", "--filter", "label=homelab.enable=true", "--format", "{{.ID}}", capture=True).splitlines()
+    entries = []
     for ident in ids:
         item = json.loads(h.run("docker", "inspect", ident, capture=True))[0]
         labels = item["Config"].get("Labels") or {}
@@ -154,9 +155,8 @@ def discover(h, apply=False):
         if not any(str(p["HostPort"]) == str(port) and p["HostIp"] in ("0.0.0.0", ip)
                    for key, bindings in published.items() if key.endswith("/tcp") for p in bindings or []):
             raise ValueError("Container must publish the labeled host port on LAN_IP.")
-        print(name, "->", ip, port)
-        if apply:
-            h.add(argparse.Namespace(name=name, host=ip, port=port, scheme=scheme))
+        entries.append(argparse.Namespace(name=name, host=ip, port=port, scheme=scheme))
+    apply_routes(h, cfg, entries, apply)
 
 
 def restic_env(h):
@@ -260,7 +260,26 @@ def import_config(h, path, apply):
         if not 1 <= port <= 65535 or scheme not in ("http", "https"):
             raise ValueError("Invalid imported service.")
         entries.append(argparse.Namespace(name=name, host=host, port=port, scheme=scheme))
+    apply_routes(h, cfg, entries, apply)
+
+
+def apply_routes(h, cfg, entries, apply):
+    """Reject known conflicts across the entire batch before any write."""
+    unique = {}
     for entry in entries:
+        desired = (entry.host, entry.port, entry.scheme)
+        if entry.name in unique and unique[entry.name][0] != desired:
+            raise ValueError("Conflicting batch route: " + entry.name)
+        unique[entry.name] = (desired, entry)
+    if apply and unique:
+        token = h.npm_token(cfg)
+        existing = h.npm(cfg, "nginx/proxy-hosts", token=token)
+        for name, (desired, _) in unique.items():
+            matches = [row for row in existing if name in row["domain_names"]]
+            if matches and (len(matches) != 1 or (matches[0].get("forward_host"),
+                    matches[0].get("forward_port"), matches[0].get("forward_scheme")) != desired):
+                raise ValueError("Existing proxy host conflicts: " + name)
+    for _, entry in unique.values():
         print(entry.name, "->", entry.host, entry.port)
         if apply:
             h.add(entry)
@@ -355,14 +374,22 @@ def monitor_sync(h, apply):
     password = os.environ.get("KUMA_PASSWORD") or getpass.getpass("Kuma password: ")
     with UptimeKumaApi(h.endpoint(cfg, "kuma", 3001)) as api:
         api.login(username, password)
-        existing = {m["name"]: m for m in api.get_monitors()}
-        for name, url in items.items():
-            if name in existing:
-                if existing[name].get("url") != url:
-                    raise ValueError("Existing monitor conflicts: " + name)
-                continue
+        pending = pending_monitors(items, api.get_monitors())
+        for name, url in pending:
             api.add_monitor(type=MonitorType.HTTP, name=name, url=url, interval=60,
                             ignoreTls=False)
+
+
+def pending_monitors(items, existing):
+    pending = []
+    for name, url in items.items():
+        matches = [m for m in existing if m["name"] == name]
+        if matches:
+            if len(matches) != 1 or matches[0].get("url") != url:
+                raise ValueError("Existing monitor conflicts: " + name)
+        else:
+            pending.append((name, url))
+    return pending
 
 
 def rollback(h, manifest):

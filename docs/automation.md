@@ -86,3 +86,5 @@ pip install -r requirements-automation.txt
 ```
 
 The CLI previews and creates missing monitors for enabled local proxy hosts, using their backend URLs. It does not modify existing conflicting monitors or disable certificate verification. The third-party Kuma 2.x API wrapper is version-sensitive; initialize the Kuma admin account first and provide credentials at the prompts. Configure notifications in Kuma itself.
+
+Batch discovery and import validate all candidate routes and known existing conflicts before creating any route. Kuma synchronization similarly checks all existing monitor names before creating missing monitors. These are preflight checks, not transactions: concurrent external edits or API failures can still leave partial changes. Re-run after resolving the error; matching routes and monitors are idempotent.
