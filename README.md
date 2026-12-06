@@ -173,6 +173,20 @@ Keep the core stack lightweight or enable additional services as needed.
 
 Already installed? Run `./homelab enable dashboard monitoring metrics pki`. Pair the Beszel agent, configure Kuma monitors and finish certificate installation separately. The CLI creates proxy hosts, synchronizes Homepage, configures DNS filtering and encrypted upstream forwarding, and manages backups. See the [complete module guide](docs/modules.md) for details, recovery and network safety.
 
+## Advanced automation
+
+The optional control center offers authenticated read-only status, service inventory and local domains. Enable additional diagnostics and monitoring modules as needed.
+
+```bash
+./homelab install --interactive --all
+./homelab enable logs
+./homelab discover
+./homelab export services.json
+./homelab snapshot
+```
+
+See the [automation guide](docs/automation.md) for Restic encryption and scheduling, opt-in Docker discovery, image digest locking, route migration, Dozzle security and remaining manual operations. The control panel and Dozzle bind to localhost by design; use SSH port forwarding for remote access.
+
 ## Configuration
 
 | Variable | Purpose |

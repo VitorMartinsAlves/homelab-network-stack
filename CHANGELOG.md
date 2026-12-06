@@ -1,0 +1,15 @@
+# Changelog
+
+This project follows Semantic Versioning for tagged releases. Changes are recorded here before tagging.
+
+## Unreleased
+
+- Read-only authenticated control center, optional LibreSpeed, SmokePing and Dozzle.
+- Opt-in Docker discovery, route import/export, interactive install and Beszel credential pairing.
+- Restic integration and example systemd backup schedule.
+- Image digest lock export, Renovate configuration, security scanning and recovery CI.
+- Serialized CLI operations and partial UI localization (EN/PT/ES).
+
+## Previous development
+
+- Technitium DNS, Nginx Proxy Manager, Homepage, Uptime Kuma, Beszel, Step CA, secondary DNS node, documentation website and management CLI.

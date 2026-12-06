@@ -8,3 +8,6 @@ __pycache__/
 *.pyc
 
 !.env.dns-node.example
+
+state/
+.homelab.lock

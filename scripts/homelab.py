@@ -3,6 +3,9 @@
 import argparse
 import contextlib
 import datetime
+import fcntl
+import getpass
+import tempfile
 import hashlib
 import json
 import os
@@ -15,15 +18,18 @@ from urllib.request import Request
 from urllib.parse import urlsplit
 
 import setup
+import platform_ops
 
 ROOT = setup.ROOT
 PROJECT = "homelab-network-stack"
-PROFILES = ("dashboard", "monitoring", "metrics", "metrics-agent", "pki")
+PROFILES = ("dashboard", "monitoring", "metrics", "metrics-agent", "pki", "panel", "speedtest", "latency", "logs")
 MODULES = {"dashboard": "homepage", "monitoring": "kuma", "metrics": "beszel",
-           "metrics-agent": "beszel-agent", "pki": "step-ca"}
+           "metrics-agent": "beszel-agent", "pki": "step-ca", "panel": "panel",
+           "speedtest": "librespeed", "latency": "smokeping", "logs": "dozzle"}
 HELPER = "alpine:3.22"
 VOLUMES = ("dns_config", "proxy_data", "proxy_certs", "homepage_config",
-           "kuma_data", "beszel_data", "beszel_agent_data", "step_data")
+           "kuma_data", "beszel_data", "beszel_agent_data", "step_data",
+           "librespeed_data", "smokeping_config", "smokeping_data")
 
 
 def run(*args, capture=False, input=None):
@@ -42,12 +48,13 @@ def config():
     ip, zone = setup.validate_config(cfg)
     setup.check_local_ip(ip)
     used = set()
-    for service in cfg["services"].values():
+    for name, service in cfg["services"].items():
         for p in service.get("ports", []):
-            if p.get("host_ip") != ip:
+            expected_ip = "127.0.0.1" if name in ("panel", "dozzle") else ip
+            if p.get("host_ip") != expected_ip:
                 raise ValueError("All published ports must bind to LAN_IP.")
-            key = (int(p["published"]), p["protocol"])
-            if key in used or not 1 <= key[0] <= 65535:
+            key = (p["host_ip"], int(p["published"]), p["protocol"])
+            if key in used or not 1 <= key[1] <= 65535:
                 raise ValueError("Conflicting or invalid published port.")
             used.add(key)
     return cfg, ip, zone
@@ -72,6 +79,10 @@ def profile_args(profiles):
 
 
 def install(args):
+    if args.interactive:
+        args.ip = args.ip or input("Server LAN IPv4: ").strip()
+        args.domain = args.domain or input("DNS zone [home.arpa]: ").strip() or "home.arpa"
+        args.email = args.email or input("Administrator email: ").strip()
     command = [sys.executable, str(ROOT / "scripts/setup.py")]
     for option in ("ip", "domain", "email"):
         value = getattr(args, option)
@@ -79,12 +90,15 @@ def install(args):
             command.extend(["--" + option, value])
     subprocess.run(command, check=True, cwd=ROOT)
     if args.all:
-        enable(["dashboard", "monitoring", "metrics", "pki"])
+        enable(["dashboard", "monitoring", "metrics", "pki", "panel", "speedtest", "latency"])
     elif args.profile:
         enable(args.profile)
 
 
 def enable(profiles):
+    if "panel" in profiles:
+        platform_ops.ensure_panel_password(setup.ENV)
+        platform_ops.state_dir(ROOT)
     cfg, _, _ = config()
     for p in profiles:
         if p == "metrics-agent":
@@ -95,6 +109,8 @@ def enable(profiles):
                 raise ValueError("Enable the metrics profile first.")
     dc(*profile_args(profiles), "up", "-d", "--wait", "--wait-timeout", "240")
     print("Modules started. Finish first-run setup in their dashboards.")
+    if "panel" in running():
+        platform_ops.snapshot(sys.modules[__name__])
     if "homepage" in running():
         sync_homepage(cfg)
 
@@ -295,6 +311,7 @@ def backup():
         if active:
             dc("--profile", "*", "start", *sorted(active))
     print("Sensitive backup (not encrypted):", path)
+    return path
 
 
 def restore(path):
@@ -342,6 +359,7 @@ def main():
     p = sub.add_parser("install")
     for opt in ("ip", "domain", "email"):
         p.add_argument("--" + opt)
+    p.add_argument("--interactive", action="store_true")
     group = p.add_mutually_exclusive_group()
     group.add_argument("--all", action="store_true")
     group.add_argument("--profile", choices=PROFILES, action="append")
@@ -365,6 +383,7 @@ def main():
     p = sub.add_parser("restore")
     p.add_argument("path")
     p.add_argument("--trusted-backup", action="store_true", required=True)
+    platform_ops.register(sub)
     for cmd in ("status", "doctor", "sync", "backup", "update", "ca-root"):
         sub.add_parser(cmd)
     args = parser.parse_args()
@@ -409,11 +428,16 @@ def main():
         dc(*profile_args(profiles), "up", "-d", "--wait", "--wait-timeout", "240")
     elif cmd == "ca-root":
         ca_root()
+    else:
+        platform_ops.dispatch(sys.modules[__name__], args)
+    if cmd in {"add", "disable", "sync", "dns-block", "dns-forward", "update"} and "panel" in running():
+        platform_ops.snapshot(sys.modules[__name__])
 
 
 if __name__ == "__main__":
     try:
-        main()
+        with platform_ops.exclusive(ROOT):
+            main()
     except (OSError, ValueError, RuntimeError, KeyError, TypeError, StopIteration,
             subprocess.CalledProcessError) as exc:
         print(f"Error: {exc}", file=sys.stderr)

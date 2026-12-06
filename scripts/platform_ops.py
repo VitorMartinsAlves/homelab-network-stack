@@ -1,0 +1,262 @@
+"""Opt-in operations; keep Docker access on the host, never in the web panel."""
+import argparse
+import contextlib
+import datetime
+import fcntl
+import getpass
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import shutil
+import stat
+import subprocess
+import tempfile
+
+
+@contextlib.contextmanager
+def exclusive(root):
+    fd = os.open(root / ".homelab.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise RuntimeError("Another homelab operation is running.") from exc
+        yield
+    finally:
+        os.close(fd)
+
+
+def state_dir(root):
+    path = root / "state"
+    path.mkdir(mode=0o755, exist_ok=True)
+    if path.is_symlink() or not path.is_dir():
+        raise ValueError("state must be a real directory.")
+    return path
+
+
+def atomic_write(path, value, mode=0o600):
+    fd, tmp = tempfile.mkstemp(dir=path.parent)
+    try:
+        with os.fdopen(fd, "w") as stream:
+            stream.write(value)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def env_value(path, key):
+    for line in path.read_text().splitlines():
+        if line.startswith(key + "="):
+            return line.split("=", 1)[1]
+    return ""
+
+
+def set_env(path, values):
+    if path.is_symlink() or not path.is_file() or stat.S_IMODE(path.stat().st_mode) & 0o077:
+        raise ValueError("Protect .env with chmod 600 before editing.")
+    text = path.read_text()
+    for key, value in values.items():
+        if not re.fullmatch(r"[A-Z0-9_]+", key) or not re.fullmatch(r"[A-Za-z0-9_+./=:@-]+", value):
+            raise ValueError("Unsafe environment value.")
+        pattern = r"^" + re.escape(key) + r"=.*$"
+        if re.search(pattern, text, flags=re.M):
+            text = re.sub(pattern, lambda _: key + "=" + value, text, flags=re.M)
+        else:
+            text += "\n" + key + "=" + value + "\n"
+    atomic_write(path, text)
+
+
+def ensure_panel_password(path):
+    if len(env_value(path, "PANEL_PASSWORD")) < 24:
+        set_env(path, {"PANEL_PASSWORD": secrets.token_hex(24)})
+
+
+def snapshot(h):
+    cfg, ip, zone = h.config()
+    active = h.running()
+    items = []
+    for name, service in cfg["services"].items():
+        if name not in active:
+            continue
+        ports = [{"host": p["host_ip"], "port": p["published"], "protocol": p["protocol"]}
+                 for p in service.get("ports", [])]
+        items.append({"name": name, "ports": ports})
+    token = h.npm_token(cfg)
+    domains = []
+    for entry in h.npm(cfg, "nginx/proxy-hosts", token=token):
+        domains.append({"names": entry["domain_names"], "scheme": entry["forward_scheme"],
+                        "host": entry["forward_host"], "port": entry["forward_port"],
+                        "tls": bool(entry.get("ssl_forced"))})
+    data = {"ip": ip, "zone": zone, "services": items, "domains": domains,
+            "updated": datetime.datetime.now(datetime.timezone.utc).isoformat()}
+    atomic_write(state_dir(h.ROOT) / "status.json", json.dumps(data, indent=2), 0o644)
+    print("Panel snapshot refreshed.")
+
+
+def discover(h, apply=False):
+    cfg, ip, zone = h.config()
+    ids = h.run("docker", "ps", "--filter", "label=homelab.enable=true", "--format", "{{.ID}}", capture=True).splitlines()
+    for ident in ids:
+        item = json.loads(h.run("docker", "inspect", ident, capture=True))[0]
+        labels = item["Config"].get("Labels") or {}
+        if labels.get("com.docker.compose.project") == h.PROJECT:
+            continue
+        name = h.hostname(labels["homelab.name"], zone)
+        port = int(labels["homelab.port"])
+        scheme = labels.get("homelab.scheme", "http")
+        if scheme not in ("http", "https") or not 1 <= port <= 65535:
+            raise ValueError("Invalid discovery labels.")
+        # Only use a published TCP host port reachable on LAN_IP.
+        published = item["NetworkSettings"].get("Ports") or {}
+        if not any(str(p["HostPort"]) == str(port) and p["HostIp"] in ("0.0.0.0", ip)
+                   for key, bindings in published.items() if key.endswith("/tcp") for p in bindings or []):
+            raise ValueError("Container must publish the labeled host port on LAN_IP.")
+        print(name, "->", ip, port)
+        if apply:
+            h.add(argparse.Namespace(name=name, host=ip, port=port, scheme=scheme))
+
+
+def restic_env(h):
+    env = os.environ.copy()
+    for key in ("RESTIC_REPOSITORY", "RESTIC_PASSWORD_FILE"):
+        env[key] = env.get(key) or env_value(h.setup.ENV, key)
+        if not env[key]:
+            raise ValueError("Set " + key + " in .env or the environment.")
+    path = Path(env["RESTIC_PASSWORD_FILE"]).expanduser().resolve()
+    if not path.is_file() or stat.S_IMODE(path.stat().st_mode) & 0o077:
+        raise ValueError("Restic password file must exist and be private (chmod 600).")
+    env["RESTIC_PASSWORD_FILE"] = str(path)
+    if not shutil.which("restic"):
+        raise ValueError("Install Restic on the host first.")
+    return env
+
+
+def restic(h, args):
+    env = restic_env(h)
+    def run(*cmd):
+        subprocess.run(["restic", *cmd], env=env, check=True, cwd=h.ROOT)
+    if args.action == "init":
+        run("init")
+    elif args.action == "backup":
+        path = h.backup()
+        run("backup", str(path), "--tag", "homelab")
+        run("check")
+        if args.remove_local:
+            shutil.rmtree(path)
+    elif args.action == "check":
+        run("check")
+    elif args.action == "snapshots":
+        run("snapshots", "--tag", "homelab")
+    elif args.action == "restore":
+        target = Path(args.target).expanduser().resolve()
+        if target.exists() and any(target.iterdir()):
+            raise ValueError("Restore target must be empty.")
+        target.mkdir(mode=0o700, parents=True, exist_ok=True)
+        run("restore", args.snapshot, "--target", str(target))
+
+
+def image_lock(h):
+    cfg, _, _ = h.config()
+    names = h.running()
+    locks = {}
+    for service in sorted(names):
+        if service == "panel":
+            continue
+        cid = h.dc("--profile", "*", "ps", "-q", service, capture=True).strip()
+        data = json.loads(h.run("docker", "inspect", cid, capture=True))[0]
+        image = json.loads(h.run("docker", "image", "inspect", data["Image"], capture=True))[0]
+        digests = image.get("RepoDigests", [])
+        if not digests:
+            raise ValueError("No repository digest for " + service)
+        locks[service] = {"image": digests[0]}
+    if not locks:
+        raise ValueError("No running image-backed services.")
+    path = h.ROOT / "state"
+    state_dir(h.ROOT)
+    atomic_write(path / "images.lock.json", json.dumps({"services": locks}, indent=2))
+    print("Image lock written. Apply with explicit Compose override; data rollback requires a backup.")
+
+
+def pair(h):
+    key = getpass.getpass("Beszel public KEY: ").strip()
+    token = getpass.getpass("Beszel TOKEN: ").strip()
+    set_env(h.setup.ENV, {"BESZEL_KEY": key, "BESZEL_TOKEN": token})
+    h.enable(["metrics-agent"])
+
+
+def export_config(h, path):
+    cfg, _, zone = h.config()
+    token = h.npm_token(cfg)
+    records = []
+    for entry in h.npm(cfg, "nginx/proxy-hosts", token=token):
+        for name in entry["domain_names"]:
+            if "*" not in name and name.endswith("." + zone):
+                records.append({"name": name, "host": entry["forward_host"],
+                                "port": entry["forward_port"], "scheme": entry["forward_scheme"]})
+    path = Path(path).resolve()
+    fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    with os.fdopen(fd, "w") as stream:
+        json.dump({"version": 1, "services": records}, stream, indent=2)
+
+
+def import_config(h, path, apply):
+    data = json.loads(Path(path).read_text())
+    if data["version"] != 1 or not isinstance(data["services"], list):
+        raise ValueError("Unsupported config format.")
+    cfg, _, zone = h.config()
+    entries = []
+    for item in data["services"]:
+        name = h.hostname(item["name"], zone)
+        host = h.backend(item["host"])
+        port, scheme = int(item["port"]), item["scheme"]
+        if not 1 <= port <= 65535 or scheme not in ("http", "https"):
+            raise ValueError("Invalid imported service.")
+        entries.append(argparse.Namespace(name=name, host=host, port=port, scheme=scheme))
+    for entry in entries:
+        print(entry.name, "->", entry.host, entry.port)
+        if apply:
+            h.add(entry)
+
+
+def register(sub):
+    sub.add_parser("snapshot", help="Refresh read-only web panel.")
+    p = sub.add_parser("discover")
+    p.add_argument("--apply", action="store_true")
+    p = sub.add_parser("export")
+    p.add_argument("path")
+    p = sub.add_parser("import")
+    p.add_argument("path")
+    p.add_argument("--apply", action="store_true")
+    sub.add_parser("lock-images")
+    sub.add_parser("pair-beszel")
+    p = sub.add_parser("restic")
+    actions = p.add_subparsers(dest="action", required=True)
+    for action in ("init", "check", "snapshots"):
+        actions.add_parser(action)
+    b = actions.add_parser("backup")
+    b.add_argument("--remove-local", action="store_true")
+    b = actions.add_parser("restore")
+    b.add_argument("snapshot")
+    b.add_argument("target")
+
+
+def dispatch(h, args):
+    cmd = args.command
+    if cmd == "snapshot":
+        snapshot(h)
+    elif cmd == "discover":
+        discover(h, args.apply)
+    elif cmd == "export":
+        export_config(h, args.path)
+    elif cmd == "import":
+        import_config(h, args.path, args.apply)
+    elif cmd == "lock-images":
+        image_lock(h)
+    elif cmd == "pair-beszel":
+        pair(h)
+    elif cmd == "restic":
+        restic(h, args)

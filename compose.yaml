@@ -132,7 +132,70 @@ services:
       - step_data:/home/step
     networks: [network]
 
+  panel:
+    build:
+      context: .
+      dockerfile: panel/Dockerfile
+    profiles: [panel]
+    restart: unless-stopped
+    logging: *bounded-logs
+    environment:
+      PANEL_PASSWORD: ${PANEL_PASSWORD:-}
+      PANEL_USER: ${PANEL_USER:-admin}
+      LAN_IP: ${LAN_IP}
+      LOCAL_DOMAIN: ${LOCAL_DOMAIN:-home.arpa}
+    ports:
+      - "127.0.0.1:${PANEL_PORT:-8088}:8088"
+    volumes:
+      - ./state:/state:ro
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks: [panel-isolated]
+
+  librespeed:
+    image: ${LIBRESPEED_IMAGE:-lscr.io/linuxserver/librespeed:latest}
+    profiles: [speedtest]
+    restart: unless-stopped
+    logging: *bounded-logs
+    environment:
+      TZ: ${TZ:-UTC}
+      MODE: standalone
+    ports:
+      - "${LAN_IP}:${LIBRESPEED_PORT:-8765}:80"
+    volumes:
+      - librespeed_data:/config
+    networks: [network]
+
+  smokeping:
+    image: ${SMOKEPING_IMAGE:-lscr.io/linuxserver/smokeping:latest}
+    profiles: [latency]
+    restart: unless-stopped
+    logging: *bounded-logs
+    environment:
+      TZ: ${TZ:-UTC}
+    ports:
+      - "${LAN_IP}:${SMOKEPING_PORT:-8085}:80"
+    volumes:
+      - smokeping_config:/config
+      - smokeping_data:/data
+    networks: [network]
+
+  dozzle:
+    image: ${DOZZLE_IMAGE:-amir20/dozzle:latest}
+    profiles: [logs]
+    restart: unless-stopped
+    logging: *bounded-logs
+    ports:
+      - "127.0.0.1:${DOZZLE_PORT:-8086}:8080"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [panel-isolated]
+
 networks:
+  panel-isolated:
+    driver: bridge
   network:
     driver: bridge
 
@@ -146,3 +209,6 @@ volumes:
   beszel_socket:
   beszel_agent_data:
   step_data:
+  librespeed_data:
+  smokeping_config:
+  smokeping_data:

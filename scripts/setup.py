@@ -65,6 +65,7 @@ def init_env(ip, zone, email):
         "LAN_IP": ip, "LOCAL_DOMAIN": zone, "NPM_EMAIL": email,
         "DNS_PASSWORD": secrets.token_hex(24),
         "NPM_PASSWORD": secrets.token_hex(24),
+        "PANEL_PASSWORD": secrets.token_hex(24),
     }
     lines = (ROOT / ".env.example").read_text().splitlines()
     content = "\n".join(

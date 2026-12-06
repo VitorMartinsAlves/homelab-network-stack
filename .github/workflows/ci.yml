@@ -56,6 +56,26 @@ jobs:
           ./homelab ca-root > "$RUNNER_TEMP/homelab-root.crt"
           grep -q 'BEGIN CERTIFICATE' "$RUNNER_TEMP/homelab-root.crt"
           curl --noproxy '*' --cacert "$RUNNER_TEMP/homelab-root.crt" --resolve ca.home.arpa:9443:10.254.254.254 -fsS --max-time 10 https://ca.home.arpa:9443/health
+      - name: Verify authenticated local panel
+        run: |
+          ./homelab enable panel
+          ./homelab snapshot
+          test "$(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8088/api/status)" = 401
+          password="$(sed -n 's/^PANEL_PASSWORD=//p' .env)"
+          curl --noproxy '*' -fsS -u "admin:$password" http://127.0.0.1:8088/api/status | python3 -c 'import json,sys; assert json.load(sys.stdin)["domains"]'
+          ./homelab export "$RUNNER_TEMP/services.json"
+          ./homelab import "$RUNNER_TEMP/services.json"
+          ./homelab lock-images
+      - name: Verify backup and recovery
+        run: |
+          ./homelab backup
+          backup="$(find backups -mindepth 1 -maxdepth 1 -type d | sort | tail -1)"
+          test -f "$backup/manifest.json"
+          docker compose --profile '*' down -v --remove-orphans
+          rm .env
+          ./homelab restore "$backup" --trusted-backup
+          ./homelab install
+          test "$(dig @10.254.254.254 test.home.arpa A +short)" = "10.254.254.254"
       - name: Validate secondary DNS deployment
         env:
           NODE_IP: 10.254.254.253
