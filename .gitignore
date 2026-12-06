@@ -6,3 +6,5 @@ backups/
 data/
 __pycache__/
 *.pyc
+
+!.env.dns-node.example

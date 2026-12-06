@@ -39,6 +39,28 @@ jobs:
           ./homelab enable dashboard monitoring
           curl --noproxy '*' --retry 20 --retry-connrefused --retry-all-errors --retry-delay 3 -fsS --max-time 10 http://10.254.254.254:3000/ >/dev/null
           curl --noproxy '*' --retry 20 --retry-connrefused --retry-all-errors --retry-delay 3 -fsS --max-time 10 http://10.254.254.254:3001/ >/dev/null
+      - name: Test proxy host automation
+        run: |
+          ./homelab add homepage --host homepage --port 3000
+          ./homelab add homepage --host homepage --port 3000
+          curl --noproxy '*' --retry 10 --retry-all-errors --retry-delay 3 --resolve homepage.home.arpa:80:10.254.254.254 -fsS --max-time 10 http://homepage.home.arpa/ >/dev/null
+      - name: Start metrics and private CA
+        run: |
+          ./homelab enable metrics pki
+          curl --noproxy '*' --retry 20 --retry-all-errors --retry-delay 3 -fsS --max-time 10 http://10.254.254.254:8090/ >/dev/null
+          for attempt in $(seq 1 20); do
+            if docker compose --profile pki exec -T step-ca step ca health --ca-url https://localhost:9000 --root /home/step/certs/root_ca.crt; then break; fi
+            if test "$attempt" = 20; then exit 1; fi
+            sleep 3
+          done
+          ./homelab ca-root | grep -q 'BEGIN CERTIFICATE'
+      - name: Validate secondary DNS deployment
+        env:
+          NODE_IP: 10.254.254.253
+          NODE_DNS_PASSWORD: ci-only-node-password
+        run: |
+          docker compose -f compose.dns-node.yaml config --quiet
+          docker compose -f compose.dns-node.yaml -f compose.dns-node-dhcp.yaml config --quiet
       - name: Container status
         if: always()
         run: |

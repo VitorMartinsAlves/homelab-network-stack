@@ -4,7 +4,6 @@ import argparse
 import contextlib
 import datetime
 import hashlib
-import ipaddress
 import json
 import os
 from pathlib import Path
@@ -348,6 +347,8 @@ def main():
     group.add_argument("--profile", choices=PROFILES, action="append")
     p = sub.add_parser("enable")
     p.add_argument("profiles", choices=PROFILES, nargs="+")
+    p = sub.add_parser("disable")
+    p.add_argument("profiles", choices=PROFILES, nargs="+")
     p = sub.add_parser("add")
     p.add_argument("name")
     p.add_argument("--host")
@@ -372,6 +373,18 @@ def main():
         install(args)
     elif cmd == "enable":
         enable(args.profiles)
+    elif cmd == "disable":
+        config()
+        selected = set(args.profiles)
+        if "metrics" in selected and "beszel-agent" in running():
+            selected.add("metrics-agent")
+        active = running()
+        services = [MODULES[p] for p in sorted(selected) if MODULES[p] in active]
+        if services:
+            dc("--profile", "*", "stop", *services)
+        if "homepage" in running():
+            sync_homepage(config()[0])
+        print("Selected modules stopped; persistent data preserved.")
     elif cmd == "add":
         add(args)
     elif cmd == "dns-block":

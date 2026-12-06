@@ -1,0 +1,24 @@
+# Run on a separate Linux host or VM with its own LAN address.
+name: homelab-dns-node
+services:
+  dns:
+    image: ${TECHNITIUM_IMAGE:-technitium/dns-server:15.6.2}
+    restart: unless-stopped
+    environment:
+      DNS_SERVER_DOMAIN: ${NODE_NAME:-dns2.home.arpa}
+      DNS_SERVER_ADMIN_PASSWORD: ${NODE_DNS_PASSWORD:?Set NODE_DNS_PASSWORD}
+      DNS_SERVER_RECURSION: AllowOnlyForPrivateNetworks
+      TZ: ${TZ:-UTC}
+    ports:
+      - "${NODE_IP:?Set NODE_IP}:53:53/udp"
+      - "${NODE_IP}:53:53/tcp"
+      - "${NODE_IP}:${NODE_UI_PORT:-15380}:5380/tcp"
+    volumes:
+      - dns_config:/etc/dns
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+volumes:
+  dns_config:

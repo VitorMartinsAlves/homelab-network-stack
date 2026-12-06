@@ -8,7 +8,7 @@ The base DNS and reverse proxy remain unchanged. Use Docker Compose profiles thr
 ./homelab doctor
 ```
 
-For existing installations use `./homelab enable dashboard monitoring metrics pki`. Modules publish to LAN_IP only, not to all interfaces. Keep dashboards behind trusted network firewall rules. Optional images use upstream stable/rolling tags; pin verified releases/digests using .env before upgrading production.
+For existing installations use `./homelab enable dashboard monitoring metrics pki`. Published ports bind to LAN_IP; the paired Beszel agent uses host networking with a Unix socket. Keep dashboards behind trusted network firewall rules. Optional images use upstream stable/rolling tags; pin verified releases/digests using .env before upgrading production.
 
 | Profile | Component | Default port |
 | --- | --- | --- |
@@ -17,6 +17,8 @@ For existing installations use `./homelab enable dashboard monitoring metrics pk
 | metrics | Beszel hub | 8090 |
 | metrics-agent | Beszel agent | local Unix socket |
 | pki | Smallstep step-ca | 9443 (HTTPS) |
+
+Stop optional modules without deleting data with `./homelab disable dashboard monitoring`.
 
 ## Service registry
 
@@ -58,7 +60,22 @@ These commands replace the configured list/forwarder settings when URLs are supp
 
 Technitium supports DHCP and clustering natively. Never start a second DHCP server on the same LAN. Docker's bridge mode does not reliably forward DHCP broadcasts. For DHCP, use the upstream host-networking deployment guidance, plan port changes (including the DNS dashboard on 5380), configure a scope and migration window, and disable the router's DHCP only when ready to migrate. The standard installer assumes bridged networking and is not compatible with this manual topology; use a dedicated DNS host if necessary.
 
-For HA, deploy Technitium on a second physical host or VM with its own LAN IP and configure clustering or primary/secondary zone transfers using its native UI and the upstream documentation. Confirm both servers return identical local records and resolve public names before advertising both via DHCP. Two containers on the same machine do not provide host redundancy. Do not assume clustering replicates every setting: verify forwarding, filtering, zone data and failure scenarios.
+For HA, deploy the standalone node on a second physical host or VM with its own LAN IP:
+
+```sh
+cp .env.dns-node.example .env.dns-node
+chmod 600 .env.dns-node
+# Edit NODE_IP, NODE_NAME and NODE_DNS_PASSWORD before running:
+docker compose --env-file .env.dns-node -f compose.dns-node.yaml up -d
+```
+
+Configure clustering or primary/secondary zone transfers using the native UI and upstream documentation. The standalone node has an independent volume and Compose project; it does not automatically join the cluster. It is not managed by the main stack CLI or its backups. For dedicated-host DHCP mode, use both files:
+
+```sh
+docker compose --env-file .env.dns-node -f compose.dns-node.yaml -f compose.dns-node-dhcp.yaml up -d
+```
+
+The DHCP overlay changes networking only; it does **not** activate a DHCP scope. The dashboard moves to native port 5380. Host networking does not restrict listening to NODE_IP, so isolate the server and apply host firewall rules first. Configure scope and migration manually. Confirm both servers return identical local records and resolve public names before advertising both via DHCP. Two containers on the same machine do not provide host redundancy. Do not assume clustering replicates every setting: verify forwarding, filtering, zone data and failure scenarios.
 
 ## Backup and recovery
 

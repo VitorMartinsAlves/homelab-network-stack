@@ -223,7 +223,7 @@ This is intended for trusted private networks, not a public DNS resolver. Do not
 
 The dashboards and provisioning API use HTTP by default. Restrict access and configure a trusted private CA if encrypted local access is required. Public certificate authorities such as Let's Encrypt cannot issue certificates for `home.arpa`.
 
-DHCP migration, DNS high availability, client-side DoH/DoT, Kuma alerts, agent pairing and private certificate import/renewal require manual configuration. Ad-blocking and encrypted upstream forwarding are explicit CLI operations. Proxy host creation is available via the CLI. The stack is IPv4-oriented; configure IPv6 DNS distribution separately where needed.
+A dedicated DNS-node Compose deployment and optional DHCP networking overlay are provided. DHCP scope migration, DNS clustering, client-side DoH/DoT, Kuma alerts, agent pairing and private certificate import/renewal require manual configuration. Ad-blocking and encrypted upstream forwarding are explicit CLI operations. Proxy host creation is available via the CLI. The stack is IPv4-oriented; configure IPv6 DNS distribution separately where needed.
 
 See [SECURITY.md](SECURITY.md) for responsible disclosure.
 
