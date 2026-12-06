@@ -57,6 +57,81 @@ services:
     networks:
       - network
 
+  homepage:
+    image: ${HOMEPAGE_IMAGE:-ghcr.io/gethomepage/homepage:latest}
+    profiles: [dashboard]
+    restart: unless-stopped
+    logging: *bounded-logs
+    environment:
+      HOMEPAGE_ALLOWED_HOSTS: "${LAN_IP}:${HOMEPAGE_PORT:-3000},homepage.${LOCAL_DOMAIN:-home.arpa}"
+    ports:
+      - "${LAN_IP}:${HOMEPAGE_PORT:-3000}:3000"
+    volumes:
+      - homepage_config:/app/config
+    networks: [network]
+
+  kuma:
+    image: ${KUMA_IMAGE:-louislam/uptime-kuma:2}
+    profiles: [monitoring]
+    restart: unless-stopped
+    logging: *bounded-logs
+    ports:
+      - "${LAN_IP}:${KUMA_PORT:-3001}:3001"
+    volumes:
+      - kuma_data:/app/data
+    networks: [network]
+
+  beszel:
+    image: ${BESZEL_IMAGE:-henrygd/beszel:latest}
+    profiles: [metrics]
+    restart: unless-stopped
+    logging: *bounded-logs
+    environment:
+      APP_URL: "http://${LAN_IP}:${BESZEL_PORT:-8090}"
+    ports:
+      - "${LAN_IP}:${BESZEL_PORT:-8090}:8090"
+    volumes:
+      - beszel_data:/beszel_data
+      - beszel_socket:/beszel_socket
+    networks: [network]
+
+  beszel-agent:
+    image: ${BESZEL_AGENT_IMAGE:-henrygd/beszel-agent:latest}
+    profiles: [metrics-agent]
+    restart: unless-stopped
+    logging: *bounded-logs
+    network_mode: host
+    environment:
+      LISTEN: /beszel_socket/beszel.sock
+      HUB_URL: "http://${LAN_IP}:${BESZEL_PORT:-8090}"
+      KEY: ${BESZEL_KEY:-}
+      TOKEN: ${BESZEL_TOKEN:-}
+    volumes:
+      - beszel_socket:/beszel_socket
+      - beszel_agent_data:/var/lib/beszel-agent
+
+  step-ca:
+    image: ${STEP_CA_IMAGE:-smallstep/step-ca:latest}
+    profiles: [pki]
+    restart: unless-stopped
+    logging: *bounded-logs
+    healthcheck:
+      test: ["CMD", "step", "ca", "health", "--ca-url", "https://localhost:9000", "--root", "/home/step/certs/root_ca.crt"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    environment:
+      DOCKER_STEPCA_INIT_NAME: Homelab Local CA
+      DOCKER_STEPCA_INIT_DNS_NAMES: "localhost,ca.${LOCAL_DOMAIN:-home.arpa},${LAN_IP}"
+      DOCKER_STEPCA_INIT_ADDRESS: ":9000"
+      DOCKER_STEPCA_INIT_ACME: "true"
+    ports:
+      - "${LAN_IP}:${STEP_CA_PORT:-9443}:9000"
+    volumes:
+      - step_data:/home/step
+    networks: [network]
+
 networks:
   network:
     driver: bridge
@@ -65,3 +140,9 @@ volumes:
   dns_config:
   proxy_data:
   proxy_certs:
+  homepage_config:
+  kuma_data:
+  beszel_data:
+  beszel_socket:
+  beszel_agent_data:
+  step_data:

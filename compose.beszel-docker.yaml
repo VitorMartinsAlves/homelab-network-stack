@@ -1,0 +1,5 @@
+# Explicit opt-in: Docker socket access is highly privileged, even read-only.
+services:
+  beszel-agent:
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro

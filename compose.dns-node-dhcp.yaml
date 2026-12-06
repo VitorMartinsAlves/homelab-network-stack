@@ -1,0 +1,7 @@
+# Explicit opt-in for DHCP broadcasts on a dedicated Linux DNS host.
+# Host networking exposes the service on host interfaces; restrict via firewall.
+# Docker Compose v2.24+ supports the !reset tag.
+services:
+  dns:
+    network_mode: host
+    ports: !reset []

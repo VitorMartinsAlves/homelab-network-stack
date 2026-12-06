@@ -29,7 +29,7 @@ OPENER = build_opener(ProxyHandler({}), NoRedirect())
 
 def compose(*args, capture=False):
     return subprocess.run(
-        ["docker", "compose", "--env-file", str(ENV), *args], cwd=ROOT, check=True,
+        ["docker", "compose", "--project-name", "homelab-network-stack", "--env-file", str(ENV), *args], cwd=ROOT, check=True,
         capture_output=capture, text=True,
     )
 
