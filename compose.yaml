@@ -115,9 +115,15 @@ services:
     profiles: [pki]
     restart: unless-stopped
     logging: *bounded-logs
+    healthcheck:
+      test: ["CMD", "step", "ca", "health", "--ca-url", "https://localhost:9000", "--root", "/home/step/certs/root_ca.crt"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
     environment:
       DOCKER_STEPCA_INIT_NAME: Homelab Local CA
-      DOCKER_STEPCA_INIT_DNS_NAMES: "ca.${LOCAL_DOMAIN:-home.arpa},localhost,${LAN_IP}"
+      DOCKER_STEPCA_INIT_DNS_NAMES: "localhost,ca.${LOCAL_DOMAIN:-home.arpa},${LAN_IP}"
       DOCKER_STEPCA_INIT_ADDRESS: ":9000"
       DOCKER_STEPCA_INIT_ACME: "true"
     ports:

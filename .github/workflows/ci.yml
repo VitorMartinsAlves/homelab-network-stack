@@ -53,7 +53,9 @@ jobs:
             if test "$attempt" = 20; then exit 1; fi
             sleep 3
           done
-          ./homelab ca-root | grep -q 'BEGIN CERTIFICATE'
+          ./homelab ca-root > "$RUNNER_TEMP/homelab-root.crt"
+          grep -q 'BEGIN CERTIFICATE' "$RUNNER_TEMP/homelab-root.crt"
+          curl --noproxy '*' --cacert "$RUNNER_TEMP/homelab-root.crt" --resolve ca.home.arpa:9443:10.254.254.254 -fsS --max-time 10 https://ca.home.arpa:9443/health
       - name: Validate secondary DNS deployment
         env:
           NODE_IP: 10.254.254.253
@@ -65,6 +67,15 @@ jobs:
         if: always()
         run: |
           if test -f .env; then docker compose ps -a; fi
+      - name: Step CA health diagnostics
+        if: failure()
+        run: |
+          if test -f .env; then
+            id="$(docker compose --profile pki ps -q step-ca)"
+            if test -n "$id"; then
+              docker inspect --format '{{json .State.Health}}' "$id"
+            fi
+          fi
       - name: Remove disposable containers and volumes
         if: always()
         run: |
